@@ -35,33 +35,99 @@ object FileStorageHelper {
 
     fun createOutputFile(context: Context, prefix: String, extension: String): File {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val safePrefix = prefix.replace(Regex("[^A-Za-z0-9_\\-]"), "_").take(40)
-        val ext = extension.trimStart('.')
+        val safePrefix = prefix.replace(Regex("[^A-Za-z0-9_\\-]"), "_").ifBlank { "output" }.take(36)
+        val ext = extension.trimStart('.').lowercase(Locale.US)
         return File(outputDir(context), "${safePrefix}_${stamp}.$ext")
     }
 
+    /**
+     * Reliably detects PDF files by magic header (%PDF-) instead of trusting file extension alone.
+     */
+    fun isPdfFile(file: File): Boolean {
+        if (!file.exists() || file.length() < 5) return false
+        return try {
+            val header = ByteArray(16)
+            val read = FileInputStream(file).use { it.read(header) }
+            if (read < 5) return false
+            val text = String(header, 0, read, Charsets.ISO_8859_1)
+            text.contains("%PDF-")
+        } catch (_: Exception) {
+            file.extension.equals("pdf", ignoreCase = true)
+        }
+    }
+
+    /**
+     * Detects real file extension from magic bytes when Android SAF omits or mangles extensions.
+     */
+    fun detectMagicExtension(file: File): String? {
+        if (!file.exists() || file.length() < 4) return null
+        return try {
+            val h = ByteArray(16)
+            val n = FileInputStream(file).use { it.read(h) }
+            if (n < 4) return null
+            val ascii = String(h, 0, n, Charsets.ISO_8859_1)
+            when {
+                ascii.contains("%PDF-") -> "pdf"
+                h[0] == 0x89.toByte() && h[1] == 0x50.toByte() && h[2] == 0x4E.toByte() && h[3] == 0x47.toByte() -> "png"
+                h[0] == 0xFF.toByte() && h[1] == 0xD8.toByte() && h[2] == 0xFF.toByte() -> "jpg"
+                n >= 12 && ascii.startsWith("RIFF") && ascii.substring(8, 12) == "WEBP" -> "webp"
+                n >= 12 && ascii.substring(4, 8) == "ftyp" -> "heic"
+                (h[0] == 0x49.toByte() && h[1] == 0x49.toByte() && h[2] == 0x2A.toByte()) ||
+                    (h[0] == 0x4D.toByte() && h[1] == 0x4D.toByte() && h[3] == 0x2A.toByte()) -> "tiff"
+                ascii.startsWith("{\\rtf") -> "rtf"
+                ascii.trimStart().startsWith("<svg", ignoreCase = true) -> "svg"
+                ascii.trimStart().startsWith("<!DOCTYPE html", ignoreCase = true) ||
+                    ascii.trimStart().startsWith("<html", ignoreCase = true) -> "html"
+                else -> null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun copyUriToWorkFile(context: Context, uri: Uri, fallbackExt: String = "bin"): File {
-        val name = getDisplayName(context, uri) ?: "input_${System.currentTimeMillis()}.$fallbackExt"
-        val safeName = "${System.currentTimeMillis()}_${name.replace(Regex("[^A-Za-z0-9._\\-]"), "_")}"
-        val dest = File(workDir(context), safeName)
+        val rawName = getDisplayName(context, uri) ?: "input_${System.currentTimeMillis()}"
+        val mimeExt = context.contentResolver.getType(uri)?.let { mime ->
+            MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+        }
+        val safeBase = rawName.replace(Regex("[^A-Za-z0-9._\\-]"), "_").ifBlank { "file" }
+        val initialName = if (safeBase.contains(".") && safeBase.substringAfterLast('.').length in 1..6) {
+            "${System.currentTimeMillis()}_$safeBase"
+        } else {
+            val ext = mimeExt ?: fallbackExt
+            "${System.currentTimeMillis()}_${safeBase}.$ext"
+        }
+        val tempDest = File(workDir(context), initialName)
         context.contentResolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(dest).use { output ->
+            FileOutputStream(tempDest).use { output ->
                 input.copyTo(output)
             }
         } ?: throw IllegalArgumentException("Unable to read selected file.")
-        return dest
+
+        // Ensure real magic extension is applied if missing or generic (.bin)
+        val magicExt = detectMagicExtension(tempDest)
+        if (magicExt != null && !tempDest.extension.equals(magicExt, ignoreCase = true) &&
+            (tempDest.extension.isEmpty() || tempDest.extension.equals("bin", true) || tempDest.extension.length > 5)
+        ) {
+            val fixed = File(workDir(context), "${tempDest.nameWithoutExtension}.$magicExt")
+            if (tempDest.renameTo(fixed)) return fixed
+        }
+        return tempDest
     }
 
     fun getDisplayName(context: Context, uri: Uri): String? {
         if (uri.scheme == "file") return File(uri.path ?: return null).name
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (idx >= 0) return cursor.getString(idx)
+        try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) return cursor.getString(idx)
+                    }
                 }
-            }
-        return uri.lastPathSegment
+        } catch (_: Exception) {
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')
     }
 
     fun listSavedOutputs(context: Context): List<File> {

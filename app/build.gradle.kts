@@ -12,12 +12,15 @@ android {
         applicationId = "com.lightpdf.offline"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
+        }
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
 
@@ -53,6 +56,9 @@ android {
     }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "/META-INF/DEPENDENCIES"
@@ -81,11 +87,15 @@ dependencies {
     // Offline PDF processing (Apache PDFBox Android port)
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
 
-    // 100% Offline Tesseract 5 OCR with bundled Arabic (ara) + English (eng) models & zero network permissions
+    // 100% Offline Tesseract 5 OCR with bundled Arabic (ara) + English (eng) models
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.8.0")
 
-    // Coroutines
+    // Downloadable Offline Arabic <-> English Neural Translation & Dictionary Model (ML Kit On-Device Translate)
+    implementation("com.google.mlkit:translate:17.0.3")
+
+    // Coroutines + Play Services Task await
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
 
     testImplementation("junit:junit:4.13.2")
 }

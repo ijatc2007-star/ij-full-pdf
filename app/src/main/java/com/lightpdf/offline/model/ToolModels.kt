@@ -162,7 +162,7 @@ data class ToolSpec(
     val category: ToolCategory,
     val subCategory: String,
     val uiMode: ToolUiMode,
-    val mimeTypes: List<String> = listOf("application/pdf"),
+    val mimeTypes: List<String> = listOf("application/pdf", "application/octet-stream"),
     val badge: ToolBadge = ToolBadge.NONE,
     val isPopular: Boolean = false
 )

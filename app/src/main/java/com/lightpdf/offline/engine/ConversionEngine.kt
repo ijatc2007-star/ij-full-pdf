@@ -22,17 +22,17 @@ import kotlin.math.sin
 object ConversionEngine {
 
     // =========================================================================
-    // FROM PDF CONVERSIONS
+    // FROM PDF CONVERSIONS (WITH AUTOMATIC ARABIC+ENGLISH OCR FALLBACK & STREAMING)
     // =========================================================================
 
-    fun pdfToTxt(pdf: File, output: File): File {
-        val text = PdfCoreEngine.extractAllText(pdf)
-        output.writeText(text, StandardCharsets.UTF_8)
+    fun pdfToTxt(context: Context, pdf: File, output: File, ocrLang: OcrLanguage = OcrLanguage.ARABIC_ENGLISH): File {
+        val pages = PdfCoreEngine.extractTextPerPageSmart(context, pdf, ocrLang)
+        output.writeText(pages.joinToString("\n\n"), StandardCharsets.UTF_8)
         return output
     }
 
-    fun pdfToMarkdown(pdf: File, output: File): File {
-        val pages = PdfCoreEngine.extractTextPerPage(pdf)
+    fun pdfToMarkdown(context: Context, pdf: File, output: File, ocrLang: OcrLanguage = OcrLanguage.ARABIC_ENGLISH): File {
+        val pages = PdfCoreEngine.extractTextPerPageSmart(context, pdf, ocrLang)
         val md = formatPagesAsMarkdown(pdf.nameWithoutExtension, pages)
         output.writeText(md, StandardCharsets.UTF_8)
         return output
@@ -61,8 +61,8 @@ object ConversionEngine {
         return sb.toString().trim() + "\n"
     }
 
-    fun pdfToRtf(pdf: File, output: File): File {
-        val text = PdfCoreEngine.extractAllText(pdf)
+    fun pdfToRtf(context: Context, pdf: File, output: File, ocrLang: OcrLanguage = OcrLanguage.ARABIC_ENGLISH): File {
+        val text = PdfCoreEngine.extractTextPerPageSmart(context, pdf, ocrLang).joinToString("\n\n")
         output.writeText(buildRtfDocument(text), StandardCharsets.UTF_8)
         return output
     }
@@ -88,8 +88,8 @@ object ConversionEngine {
         return sb.toString()
     }
 
-    fun pdfToWordDocx(pdf: File, output: File): File {
-        val pages = PdfCoreEngine.extractTextPerPage(pdf)
+    fun pdfToWordDocx(context: Context, pdf: File, output: File, ocrLang: OcrLanguage = OcrLanguage.ARABIC_ENGLISH): File {
+        val pages = PdfCoreEngine.extractTextPerPageSmart(context, pdf, ocrLang)
         val paragraphs = mutableListOf<String>()
         pages.forEachIndexed { idx, content ->
             if (pages.size > 1) paragraphs.add("Page ${idx + 1}")
@@ -97,42 +97,34 @@ object ConversionEngine {
                 if (line.isNotBlank()) paragraphs.add(line.trim())
             }
         }
-        if (paragraphs.isEmpty()) paragraphs.add("(No selectable text detected — try OCR or JPG to Word for scanned pages.)")
+        if (paragraphs.isEmpty()) paragraphs.add("(No text detected in document.)")
         return writeDocx(paragraphs, output)
     }
 
-    fun pdfToExcelXlsx(pdf: File, output: File): File {
-        val text = PdfCoreEngine.extractAllText(pdf)
+    fun pdfToExcelXlsx(context: Context, pdf: File, output: File, ocrLang: OcrLanguage = OcrLanguage.ARABIC_ENGLISH): File {
+        val text = PdfCoreEngine.extractTextPerPageSmart(context, pdf, ocrLang).joinToString("\n")
         val rows = parseTextIntoTableRows(text)
         return writeXlsx(rows, output, sheetName = "PDF_Data")
     }
 
     fun pdfToPptx(pdf: File, output: File): File {
-        val bitmaps = PdfCoreEngine.renderAllPages(pdf, scale = 1.5f, maxPages = 35)
-        try {
-            val slides = bitmaps.mapIndexed { idx, bmp ->
-                val baos = ByteArrayOutputStream()
-                bmp.compress(Bitmap.CompressFormat.JPEG, 88, baos)
-                SlideImage(title = "Slide ${idx + 1}", jpegBytes = baos.toByteArray())
-            }
-            return writeImagePptx(slides, output)
-        } finally {
-            bitmaps.forEach { it.recycle() }
+        val slides = mutableListOf<SlideImage>()
+        PdfCoreEngine.forEachRenderedPage(pdf, scale = 1.4f, maxPages = 40) { idx, _, bmp ->
+            val baos = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 86, baos)
+            slides.add(SlideImage(title = "Slide ${idx + 1}", jpegBytes = baos.toByteArray()))
         }
+        require(slides.isNotEmpty()) { "PDF has no pages to convert." }
+        return writeImagePptx(slides, output)
     }
 
     fun pdfToImages(context: Context, pdf: File, format: String): List<File> {
         val ext = if (format.equals("png", ignoreCase = true)) "png" else "jpg"
-        val bitmaps = PdfCoreEngine.renderAllPages(pdf, scale = 2.0f, maxPages = 40)
         val outFiles = mutableListOf<File>()
-        try {
-            bitmaps.forEachIndexed { idx, bmp ->
-                val f = FileStorageHelper.createOutputFile(context, "${pdf.nameWithoutExtension}_p${idx + 1}", ext)
-                ImageEnhanceEngine.saveBitmap(bmp, f, ext, quality = 92)
-                outFiles.add(f)
-            }
-        } finally {
-            bitmaps.forEach { it.recycle() }
+        PdfCoreEngine.forEachRenderedPage(pdf, scale = 1.8f, maxPages = 50) { idx, _, bmp ->
+            val f = FileStorageHelper.createOutputFile(context, "${pdf.nameWithoutExtension}_p${idx + 1}", ext)
+            ImageEnhanceEngine.saveBitmap(bmp, f, ext, quality = 92)
+            outFiles.add(f)
         }
         if (outFiles.size > 4) {
             val zip = FileStorageHelper.createOutputFile(context, "${pdf.nameWithoutExtension}_${ext}s", "zip")
@@ -143,19 +135,26 @@ object ConversionEngine {
     }
 
     fun pdfToLongImage(pdf: File, output: File): File {
-        val bitmaps = PdfCoreEngine.renderAllPages(pdf, scale = 1.4f, maxPages = 20)
-        require(bitmaps.isNotEmpty()) { "PDF has no pages to render." }
+        val targetW = 1080
+        val scaledPages = mutableListOf<Bitmap>()
+        var totalHeight = 0
         try {
-            val width = bitmaps.maxOf { it.width }
-            val totalHeight = bitmaps.sumOf { it.height }.coerceAtMost(16000)
-            val stitched = Bitmap.createBitmap(width, totalHeight, Bitmap.Config.ARGB_8888)
+            PdfCoreEngine.forEachRenderedPage(pdf, scale = 1.2f, maxPages = 20) { _, _, bmp ->
+                val h = max(1, (bmp.height * targetW) / max(1, bmp.width))
+                if (totalHeight + h <= 14000) {
+                    val scaled = Bitmap.createScaledBitmap(bmp, targetW, h, true)
+                    scaledPages.add(scaled)
+                    totalHeight += h
+                }
+            }
+            require(scaledPages.isNotEmpty()) { "PDF has no pages to render." }
+            val stitched = Bitmap.createBitmap(targetW, totalHeight, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(stitched)
             canvas.drawColor(Color.WHITE)
             var y = 0
-            for (bmp in bitmaps) {
-                if (y >= totalHeight) break
-                canvas.drawBitmap(bmp, 0f, y.toFloat(), null)
-                y += bmp.height
+            for (p in scaledPages) {
+                canvas.drawBitmap(p, 0f, y.toFloat(), null)
+                y += p.height
             }
             try {
                 ImageEnhanceEngine.saveBitmap(stitched, output, "png")
@@ -163,23 +162,16 @@ object ConversionEngine {
                 stitched.recycle()
             }
         } finally {
-            bitmaps.forEach { it.recycle() }
+            scaledPages.forEach { if (!it.isRecycled) it.recycle() }
         }
         return output
     }
 
     fun pdfToScannedPdf(pdf: File, output: File): File {
-        val bitmaps = PdfCoreEngine.renderAllPages(pdf, scale = 1.6f, maxPages = 30)
-        val scanned = mutableListOf<Bitmap>()
-        try {
-            bitmaps.forEachIndexed { idx, bmp ->
-                scanned.add(ImageEnhanceEngine.applyScannedLook(bmp, seed = 100 + idx))
-            }
-            return PdfCoreEngine.bitmapsToPdf(scanned, output)
-        } finally {
-            bitmaps.forEach { it.recycle() }
-            scanned.forEach { it.recycle() }
+        PdfCoreEngine.transformPdfPagesStreaming(pdf, output, scale = 1.5f, jpegQuality = 0.88f) { idx, raw ->
+            ImageEnhanceEngine.applyScannedLook(raw, seed = 100 + idx)
         }
+        return output
     }
 
     // =========================================================================

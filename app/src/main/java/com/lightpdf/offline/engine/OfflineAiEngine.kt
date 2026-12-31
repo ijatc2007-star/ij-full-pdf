@@ -355,22 +355,46 @@ object OfflineAiEngine {
      * Built-in 100% offline dictionary + phrase translator with custom glossary override support.
      * Supports English <-> Arabic, Spanish, French, German.
      */
-    private val enToAr = mapOf(
-        "document" to "مستند", "page" to "صفحة", "report" to "تقرير", "summary" to "ملخص",
+    val englishArabicDictionary: Map<String, String> = linkedMapOf(
+        "document" to "مستند", "page" to "صفحة", "pages" to "صفحات", "report" to "تقرير", "summary" to "ملخص",
         "invoice" to "فاتورة", "total" to "الإجمالي", "subtotal" to "المجموع الفرعي", "tax" to "الضريبة",
-        "date" to "التاريخ", "name" to "الاسم", "address" to "العنوان", "phone" to "الهاتف",
-        "email" to "البريد الإلكتروني", "company" to "الشركة", "client" to "العميل", "customer" to "العميل",
-        "signature" to "التوقيع", "contract" to "عقد", "agreement" to "اتفاقية", "terms" to "الشروط",
-        "conditions" to "الأحكام", "payment" to "الدفع", "amount" to "المبلغ", "price" to "السعر",
-        "quantity" to "الكمية", "description" to "الوصف", "item" to "البند", "notes" to "ملاحظات",
-        "chapter" to "الفصل", "section" to "القسم", "title" to "العنوان", "author" to "المؤلف",
+        "discount" to "الخصم", "date" to "التاريخ", "time" to "الوقت", "name" to "الاسم", "address" to "العنوان",
+        "phone" to "الهاتف", "mobile" to "الموبايل", "email" to "البريد الإلكتروني", "company" to "الشركة",
+        "client" to "العميل", "customer" to "العميل", "vendor" to "المورد", "supplier" to "المورد",
+        "signature" to "التوقيع", "stamp" to "الختم", "contract" to "عقد", "agreement" to "اتفاقية",
+        "terms" to "الشروط", "conditions" to "الأحكام", "policy" to "السياسة", "privacy" to "الخصوصية",
+        "payment" to "الدفع", "paid" to "مدفوع", "due" to "مستحق", "amount" to "المبلغ", "price" to "السعر",
+        "cost" to "التكلفة", "quantity" to "الكمية", "description" to "الوصف", "item" to "البند", "notes" to "ملاحظات",
+        "chapter" to "الفصل", "section" to "القسم", "title" to "العنوان", "author" to "المؤلف", "subject" to "الموضوع",
         "introduction" to "المقدمة", "conclusion" to "الخاتمة", "results" to "النتائج", "data" to "البيانات",
         "analysis" to "التحليل", "project" to "المشروع", "plan" to "الخطة", "schedule" to "الجدول الزمني",
         "hello" to "مرحباً", "welcome" to "أهلاً وسهلاً", "thank" to "شكراً", "please" to "من فضلك",
-        "yes" to "نعم", "no" to "لا", "approved" to "معتمد", "confidential" to "سري", "draft" to "مسودة",
-        "receipt" to "إيصال", "order" to "طلب", "purchase" to "شراء", "bank" to "بنك", "statement" to "كشف حساب",
-        "balance" to "الرصيد", "account" to "الحساب", "number" to "الرقم", "file" to "ملف"
+        "yes" to "نعم", "no" to "لا", "approved" to "معتمد", "rejected" to "مرفوض", "pending" to "قيد الانتظار",
+        "confidential" to "سري", "secret" to "سري", "draft" to "مسودة", "final" to "نهائي", "official" to "رسمي",
+        "receipt" to "إيصال", "order" to "طلب", "purchase" to "شراء", "sale" to "بيع", "bank" to "بنك",
+        "statement" to "كشف حساب", "balance" to "الرصيد", "account" to "الحساب", "number" to "الرقم", "file" to "ملف",
+        "transfer" to "تحويل", "deposit" to "إيداع", "withdrawal" to "سحب", "credit" to "دائن", "debit" to "مدين",
+        "currency" to "العملة", "dollar" to "دولار", "riyal" to "ريال", "salary" to "الراتب", "budget" to "الميزانية",
+        "profit" to "الربح", "loss" to "الخسارة", "revenue" to "الإيرادات", "expense" to "المصروفات",
+        "certificate" to "شهادة", "license" to "رخصة", "passport" to "جواز سفر", "identity" to "الهوية",
+        "nationality" to "الجنسية", "birth" to "الميلاد", "gender" to "الجنس", "male" to "ذكر", "female" to "أنثى",
+        "city" to "المدينة", "country" to "الدولة", "street" to "الشارع", "building" to "المبنى",
+        "university" to "الجامعة", "college" to "الكلية", "school" to "المدرسة", "student" to "طالب",
+        "teacher" to "معلم", "professor" to "أستاذ", "degree" to "الدرجة العلمية", "grade" to "الدرجة",
+        "exam" to "اختبار", "research" to "بحث", "study" to "دراسة", "book" to "كتاب", "reference" to "مرجع",
+        "medical" to "طبي", "hospital" to "مستشفى", "doctor" to "طبيب", "patient" to "مريض", "diagnosis" to "التشخيص",
+        "treatment" to "العلاج", "medicine" to "دواء", "prescription" to "وصفة طبية", "laboratory" to "مختبر",
+        "engineering" to "الهندسة", "software" to "برمجيات", "system" to "نظام", "network" to "شبكة",
+        "database" to "قاعدة بيانات", "security" to "الأمان", "password" to "كلمة المرور", "backup" to "نسخة احتياطية",
+        "airport" to "مطار", "flight" to "رحلة جوية", "airway" to "مسار جوي", "speed" to "السرعة", "distance" to "المسافة",
+        "altitude" to "الارتفاع", "weather" to "الطقس", "wind" to "الرياح", "navigation" to "الملاحة",
+        "important" to "مهم", "urgent" to "عاجل", "required" to "مطلوب", "optional" to "اختياري",
+        "copy" to "نسخة", "original" to "أصل", "attachment" to "مرفق", "table" to "جدول", "figure" to "شكل",
+        "image" to "صورة", "text" to "نص", "language" to "اللغة", "arabic" to "العربية", "english" to "الإنجليزية",
+        "translation" to "الترجمة", "dictionary" to "القاموس", "search" to "بحث", "edit" to "تعديل", "save" to "حفظ",
+        "print" to "طباعة", "share" to "مشاركة", "download" to "تنزيل", "upload" to "رفع", "delete" to "حذف"
     )
+    private val enToAr get() = englishArabicDictionary
 
     private val enToEs = mapOf(
         "document" to "documento", "page" to "página", "report" to "informe", "summary" to "resumen",

@@ -228,6 +228,44 @@ class ToolCatalogAndEngineTest {
         val enToAr = OfflineAiEngine.translateOffline("Invoice Total Date", "AR")
         assertTrue(enToAr.contains("فاتورة"))
         assertTrue(enToAr.contains("الإجمالي"))
+        assertTrue("Built-in Arabic dictionary should have 100+ terms", OfflineAiEngine.englishArabicDictionary.size >= 100)
+    }
+
+    @Test
+    fun testMagicByteDetectionAndFormFieldDiscovery() {
+        val dir = Files.createTempDirectory("lightpdf_magic").toFile()
+        try {
+            // PDF disguised as .bin
+            val disguisedPdf = createBlankPdf(File(dir, "unknown.bin"), 1)
+            assertTrue(com.lightpdf.offline.engine.FileStorageHelper.isPdfFile(disguisedPdf))
+            assertEquals("pdf", com.lightpdf.offline.engine.FileStorageHelper.detectMagicExtension(disguisedPdf))
+
+            // PNG magic bytes disguised as .bin
+            val disguisedPng = File(dir, "photo.bin").apply {
+                writeBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+            }
+            assertFalse(com.lightpdf.offline.engine.FileStorageHelper.isPdfFile(disguisedPng))
+            assertEquals("png", com.lightpdf.offline.engine.FileStorageHelper.detectMagicExtension(disguisedPng))
+
+            // Verify readFormFields detects AcroForm fields cleanly
+            val formPdf = File(dir, "form.pdf")
+            PDDocument().use { doc ->
+                doc.addPage(PDPage(PDRectangle.A4))
+                val acroForm = com.tom_roush.pdfbox.pdmodel.interactive.form.PDAcroForm(doc)
+                doc.documentCatalog.acroForm = acroForm
+                val f1 = com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField(acroForm).apply { partialName = "Full_Name" }
+                val f2 = com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField(acroForm).apply { partialName = "Email" }
+                acroForm.fields.add(f1)
+                acroForm.fields.add(f2)
+                doc.save(formPdf)
+            }
+            val detected = PdfCoreEngine.readFormFields(formPdf)
+            assertEquals(2, detected.size)
+            assertTrue(detected.containsKey("Full_Name"))
+            assertTrue(detected.containsKey("Email"))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     private fun createBlankPdf(file: File, pages: Int): File {

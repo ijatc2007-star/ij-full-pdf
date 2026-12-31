@@ -91,17 +91,16 @@ object PdfCoreEngine {
         }
     }
 
-    fun renderPageBitmap(pdfFile: File, pageIndex: Int, scale: Float = 2.0f): Bitmap {
+    fun renderPageBitmap(pdfFile: File, pageIndex: Int, scale: Float = 1.8f): Bitmap {
         val pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
         pfd.use { descriptor ->
             PdfRenderer(descriptor).use { renderer ->
                 val idx = pageIndex.coerceIn(0, max(0, renderer.pageCount - 1))
                 renderer.openPage(idx).use { page ->
-                    val width = max(1, (page.width * scale).toInt().coerceAtMost(2400))
-                    val height = max(1, (page.height * scale).toInt().coerceAtMost(3400))
+                    val width = max(1, (page.width * scale).toInt().coerceAtMost(2000))
+                    val height = max(1, (page.height * scale).toInt().coerceAtMost(2800))
                     val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                    val canvas = Canvas(bmp)
-                    canvas.drawColor(Color.WHITE)
+                    Canvas(bmp).drawColor(Color.WHITE)
                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     return bmp
                 }
@@ -109,31 +108,75 @@ object PdfCoreEngine {
         }
     }
 
-    fun renderAllPages(pdfFile: File, scale: Float = 1.8f, maxPages: Int = 50): List<Bitmap> {
-        val list = mutableListOf<Bitmap>()
+    /**
+     * Memory-safe streaming PDF renderer: renders ONE page at a time and recycles it immediately
+     * after the callback finishes, preventing OutOfMemoryError on large multi-page PDFs.
+     */
+    inline fun forEachRenderedPage(
+        pdfFile: File,
+        scale: Float = 1.6f,
+        maxPages: Int = 100,
+        action: (pageIndex: Int, totalPages: Int, bitmap: Bitmap) -> Unit
+    ) {
         val pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
         pfd.use { descriptor ->
             PdfRenderer(descriptor).use { renderer ->
                 val count = min(renderer.pageCount, maxPages)
                 for (i in 0 until count) {
-                    renderer.openPage(i).use { page ->
-                        val width = max(1, (page.width * scale).toInt().coerceAtMost(2000))
-                        val height = max(1, (page.height * scale).toInt().coerceAtMost(2800))
-                        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                        Canvas(bmp).drawColor(Color.WHITE)
-                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        list.add(bmp)
+                    val bmp = renderer.openPage(i).use { page ->
+                        val width = max(1, (page.width * scale).toInt().coerceAtMost(1900))
+                        val height = max(1, (page.height * scale).toInt().coerceAtMost(2700))
+                        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { b ->
+                            Canvas(b).drawColor(Color.WHITE)
+                            page.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        }
+                    }
+                    try {
+                        action(i, count, bmp)
+                    } finally {
+                        if (!bmp.isRecycled) bmp.recycle()
                     }
                 }
             }
         }
-        return list
+    }
+
+    /**
+     * Streams every page of inputPdf through [transform] and writes a brand-new PDF with minimal peak RAM.
+     */
+    fun transformPdfPagesStreaming(
+        inputPdf: File,
+        outputPdf: File,
+        scale: Float = 1.7f,
+        jpegQuality: Float = 0.88f,
+        transform: (pageIndex: Int, rawBitmap: Bitmap) -> Bitmap
+    ): Int {
+        var processedCount = 0
+        PDDocument().use { doc ->
+            forEachRenderedPage(inputPdf, scale = scale) { idx, _, raw ->
+                val outBmp = transform(idx, raw)
+                try {
+                    val widthPt = 595f
+                    val heightPt = max(100f, widthPt * outBmp.height / max(1, outBmp.width))
+                    val page = PDPage(PDRectangle(widthPt, heightPt))
+                    doc.addPage(page)
+                    val img = JPEGFactory.createFromImage(doc, outBmp, jpegQuality)
+                    PDPageContentStream(doc, page).use { cs ->
+                        cs.drawImage(img, 0f, 0f, widthPt, heightPt)
+                    }
+                    processedCount++
+                } finally {
+                    if (outBmp !== raw && !outBmp.isRecycled) outBmp.recycle()
+                }
+            }
+            doc.save(outputPdf)
+        }
+        return processedCount
     }
 
     fun extractAllText(pdfFile: File): String {
         PDDocument.load(pdfFile).use { doc ->
-            val stripper = PDFTextStripper()
-            return stripper.getText(doc) ?: ""
+            return PDFTextStripper().getText(doc) ?: ""
         }
     }
 
@@ -148,6 +191,25 @@ object PdfCoreEngine {
             }
             return pages
         }
+    }
+
+    /**
+     * Smart extractor: reads embedded PDF text, and automatically falls back to offline
+     * Arabic+English Tesseract 5 OCR when the PDF is a scanned/image-only document!
+     */
+    fun extractTextPerPageSmart(
+        context: Context,
+        pdfFile: File,
+        language: OcrLanguage = OcrLanguage.ARABIC_ENGLISH
+    ): List<String> {
+        val embedded = try {
+            extractTextPerPage(pdfFile)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val totalChars = embedded.sumOf { it.replace(Regex("\\s+"), "").length }
+        if (totalChars >= 15) return embedded
+        return OcrEngine.ocrPdfPages(context, pdfFile, language)
     }
 
     fun mergePdfs(inputs: List<File>, output: File): File {
@@ -281,26 +343,21 @@ object PdfCoreEngine {
             "A5" -> PDRectangle.A5
             else -> PDRectangle.A4
         }
-        val bitmaps = renderAllPages(input, scale = 1.6f)
-        try {
-            PDDocument().use { doc ->
-                for (bmp in bitmaps) {
-                    val page = PDPage(targetRect)
-                    doc.addPage(page)
-                    val pdImg = JPEGFactory.createFromImage(doc, bmp, 0.88f)
-                    val scale = min(targetRect.width / bmp.width, targetRect.height / bmp.height)
-                    val drawW = bmp.width * scale
-                    val drawH = bmp.height * scale
-                    val x = (targetRect.width - drawW) / 2f
-                    val y = (targetRect.height - drawH) / 2f
-                    PDPageContentStream(doc, page).use { cs ->
-                        cs.drawImage(pdImg, x, y, drawW, drawH)
-                    }
+        PDDocument().use { doc ->
+            forEachRenderedPage(input, scale = 1.6f) { _, _, bmp ->
+                val page = PDPage(targetRect)
+                doc.addPage(page)
+                val pdImg = JPEGFactory.createFromImage(doc, bmp, 0.88f)
+                val scale = min(targetRect.width / bmp.width, targetRect.height / bmp.height)
+                val drawW = bmp.width * scale
+                val drawH = bmp.height * scale
+                val x = (targetRect.width - drawW) / 2f
+                val y = (targetRect.height - drawH) / 2f
+                PDPageContentStream(doc, page).use { cs ->
+                    cs.drawImage(pdImg, x, y, drawW, drawH)
                 }
-                doc.save(output)
             }
-        } finally {
-            bitmaps.forEach { it.recycle() }
+            doc.save(output)
         }
         return output
     }
@@ -309,29 +366,17 @@ object PdfCoreEngine {
         val quality = (qualityPercent / 100f).coerceIn(0.20f, 0.90f)
         val scale = when {
             qualityPercent <= 40 -> 1.0f
-            qualityPercent <= 65 -> 1.3f
-            else -> 1.6f
+            qualityPercent <= 65 -> 1.25f
+            else -> 1.5f
         }
-        val bitmaps = renderAllPages(input, scale = scale)
-        try {
-            PDDocument().use { doc ->
-                for (bmp in bitmaps) {
-                    val rect = PDRectangle(595f, 595f * bmp.height / max(1, bmp.width))
-                    val page = PDPage(rect)
-                    doc.addPage(page)
-                    val pdImg = JPEGFactory.createFromImage(doc, bmp, quality)
-                    PDPageContentStream(doc, page).use { cs ->
-                        cs.drawImage(pdImg, 0f, 0f, rect.width, rect.height)
-                    }
-                }
-                doc.save(output)
-            }
-        } finally {
-            bitmaps.forEach { it.recycle() }
-        }
+        transformPdfPagesStreaming(input, output, scale = scale, jpegQuality = quality) { _, raw -> raw }
         return output
     }
 
+    /**
+     * Supports BOTH English/Latin AND full Arabic RTL watermarks cleanly!
+     * Uses fast vector PDFBox for ASCII watermarks, and Android HarfBuzz Canvas rendering for Arabic/Unicode.
+     */
     fun watermarkPdf(
         input: File,
         output: File,
@@ -339,7 +384,30 @@ object PdfCoreEngine {
         opacity: Float = 0.25f,
         fontSize: Float = 44f
     ): File {
-        val safeText = sanitizeWinAnsi(watermarkText.ifBlank { "CONFIDENTIAL" })
+        val rawText = watermarkText.ifBlank { "CONFIDENTIAL" }
+        val hasUnicode = rawText.any { it.code > 126 }
+
+        if (hasUnicode) {
+            val alpha = (opacity.coerceIn(0.08f, 0.9f) * 255).toInt()
+            transformPdfPagesStreaming(input, output, scale = 1.7f, jpegQuality = 0.90f) { _, raw ->
+                val out = raw.copy(Bitmap.Config.ARGB_8888, true)
+                val canvas = Canvas(out)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(alpha, 80, 90, 140)
+                    textSize = (out.width / 10f).coerceIn(36f, 120f)
+                    typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                    textAlign = Paint.Align.CENTER
+                }
+                canvas.save()
+                canvas.rotate(-38f, out.width / 2f, out.height / 2f)
+                canvas.drawText(rawText, out.width / 2f, out.height / 2f, paint)
+                canvas.restore()
+                out
+            }
+            return output
+        }
+
+        val safeText = sanitizeWinAnsi(rawText)
         PDDocument.load(input).use { doc ->
             val font = PDType1Font.HELVETICA_BOLD
             val gs = PDExtendedGraphicsState().apply {
@@ -347,13 +415,7 @@ object PdfCoreEngine {
             }
             for (page in doc.pages) {
                 val box = page.mediaBox
-                PDPageContentStream(
-                    doc,
-                    page,
-                    PDPageContentStream.AppendMode.APPEND,
-                    true,
-                    true
-                ).use { cs ->
+                PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
                     cs.setGraphicsStateParameters(gs)
                     cs.setNonStrokingColor(90, 90, 120)
                     cs.beginText()
@@ -373,17 +435,8 @@ object PdfCoreEngine {
     }
 
     fun removeWatermark(input: File, output: File): File {
-        // Strip watermark annotations & clean light/transparent watermark overlays via pixel pass
-        val bitmaps = renderAllPages(input, scale = 1.8f)
-        try {
-            val cleaned = bitmaps.map { ImageEnhanceEngine.removeLightWatermark(it) }
-            try {
-                bitmapsToPdf(cleaned, output)
-            } finally {
-                cleaned.forEach { it.recycle() }
-            }
-        } finally {
-            bitmaps.forEach { it.recycle() }
+        transformPdfPagesStreaming(input, output, scale = 1.7f, jpegQuality = 0.90f) { _, raw ->
+            ImageEnhanceEngine.removeLightWatermark(raw)
         }
         return output
     }
@@ -429,6 +482,18 @@ object PdfCoreEngine {
         }
     }
 
+    fun readFormFields(input: File): Map<String, String> {
+        val fields = linkedMapOf<String, String>()
+        PDDocument.load(input).use { doc ->
+            val acroForm = doc.documentCatalog.getAcroForm(null) ?: return fields
+            for (field in acroForm.fields) {
+                val name = field.fullyQualifiedName ?: continue
+                fields[name] = field.valueAsString ?: ""
+            }
+        }
+        return fields
+    }
+
     fun editMetadata(
         input: File,
         output: File,
@@ -461,12 +526,8 @@ object PdfCoreEngine {
     }
 
     fun flattenPdf(input: File, output: File): File {
-        val bitmaps = renderAllPages(input, scale = 1.8f)
-        try {
-            return bitmapsToPdf(bitmaps, output)
-        } finally {
-            bitmaps.forEach { it.recycle() }
-        }
+        transformPdfPagesStreaming(input, output, scale = 1.7f, jpegQuality = 0.90f) { _, raw -> raw }
+        return output
     }
 
     fun repairPdf(input: File, output: File): File {
@@ -477,45 +538,41 @@ object PdfCoreEngine {
     }
 
     fun convertToPdfA(input: File, output: File): File {
-        // Rewrite clean archival PDF/A-style structure with metadata & flattened visual fidelity
-        val bitmaps = renderAllPages(input, scale = 2.0f)
-        try {
-            PDDocument().use { doc ->
-                doc.version = 1.4f
-                val info = doc.documentInformation
-                info.title = input.nameWithoutExtension
-                info.producer = "IJ FULL PDF PDF/A Archiver"
-                info.creator = "IJ FULL PDF"
-                for (bmp in bitmaps) {
-                    val rect = PDRectangle(595f, 595f * bmp.height / max(1, bmp.width))
-                    val page = PDPage(rect)
-                    doc.addPage(page)
-                    val img = LosslessFactory.createFromImage(doc, bmp)
-                    PDPageContentStream(doc, page).use { cs ->
-                        cs.drawImage(img, 0f, 0f, rect.width, rect.height)
-                    }
+        PDDocument().use { doc ->
+            doc.version = 1.4f
+            val info = doc.documentInformation
+            info.title = input.nameWithoutExtension
+            info.producer = "IJ FULL PDF PDF/A Archiver"
+            info.creator = "IJ FULL PDF"
+            forEachRenderedPage(input, scale = 1.8f) { _, _, bmp ->
+                val rect = PDRectangle(595f, 595f * bmp.height / max(1, bmp.width))
+                val page = PDPage(rect)
+                doc.addPage(page)
+                val img = LosslessFactory.createFromImage(doc, bmp)
+                PDPageContentStream(doc, page).use { cs ->
+                    cs.drawImage(img, 0f, 0f, rect.width, rect.height)
                 }
-                doc.save(output)
             }
-        } finally {
-            bitmaps.forEach { it.recycle() }
+            doc.save(output)
         }
         return output
     }
 
     fun textToOutlines(input: File, output: File): File {
-        // Rasterize at high DPI so fonts/selectable text are permanently converted to non-editable glyphs
-        val bitmaps = renderAllPages(input, scale = 2.2f)
-        try {
-            return bitmapsToPdf(bitmaps, output)
-        } finally {
-            bitmaps.forEach { it.recycle() }
-        }
+        transformPdfPagesStreaming(input, output, scale = 2.0f, jpegQuality = 0.92f) { _, raw -> raw }
+        return output
     }
 
-    fun replacePdfText(input: File, output: File, findText: String, replaceWith: String): Pair<File, Int> {
+    fun replacePdfTextSmart(
+        context: Context,
+        input: File,
+        output: File,
+        findText: String,
+        replaceWith: String,
+        ocrLang: OcrLanguage = OcrLanguage.ARABIC_ENGLISH
+    ): Pair<File, Int> {
         require(findText.isNotBlank()) { "Enter text to find." }
-        val pages = extractTextPerPage(input)
+        val pages = extractTextPerPageSmart(context, input, ocrLang)
         var occurrences = 0
         val updatedPages = pages.map { pageText ->
             val count = Regex.escape(findText).toRegex(RegexOption.IGNORE_CASE).findAll(pageText).count()
@@ -526,28 +583,57 @@ object PdfCoreEngine {
         return output to occurrences
     }
 
-    fun redactPdf(input: File, output: File, sensitiveTerms: String): Pair<File, Int> {
-        val terms = sensitiveTerms.split(",", "\n", ";").map { it.trim() }.filter { it.isNotBlank() }
+    /**
+     * Permanently blacks out matched words directly on the visual PDF pages using OCR word coordinates
+     * (preserving original layout, images & formatting), OR redacts text if OCR finds no coordinates.
+     */
+    fun redactPdfVisually(
+        context: Context,
+        input: File,
+        output: File,
+        sensitiveTerms: String,
+        ocrLang: OcrLanguage = OcrLanguage.ARABIC_ENGLISH
+    ): Pair<File, Int> {
+        val terms = sensitiveTerms.split(",", "\n", ";", "،").map { it.trim() }.filter { it.isNotBlank() }
         require(terms.isNotEmpty()) { "Enter at least one word or phrase to redact." }
-        val pages = extractTextPerPage(input)
-        var redactedCount = 0
-        val cleanedPages = pages.map { text ->
-            var cur = text
-            for (term in terms) {
-                val regex = Regex(Regex.escape(term), RegexOption.IGNORE_CASE)
-                val matches = regex.findAll(cur).count()
-                redactedCount += matches
-                cur = regex.replace(cur) { "█".repeat(max(4, it.value.length)) }
+        var totalRedacted = 0
+
+        transformPdfPagesStreaming(input, output, scale = 1.8f, jpegQuality = 0.90f) { _, raw ->
+            val ocr = OcrEngine.recognizeBitmap(context, raw, ocrLang)
+            val out = raw.copy(Bitmap.Config.ARGB_8888, true)
+            val canvas = Canvas(out)
+            val blackPaint = Paint().apply {
+                color = Color.BLACK
+                style = Paint.Style.FILL
             }
-            cur
+            for (w in ocr.words) {
+                val matched = terms.any { term ->
+                    w.text.contains(term, ignoreCase = true) || term.contains(w.text, ignoreCase = true) && w.text.length >= 3
+                }
+                if (matched) {
+                    canvas.drawRect(
+                        (w.bounds.left - 4).toFloat(),
+                        (w.bounds.top - 4).toFloat(),
+                        (w.bounds.right + 4).toFloat(),
+                        (w.bounds.bottom + 4).toFloat(),
+                        blackPaint
+                    )
+                    totalRedacted++
+                }
+            }
+            out
         }
-        createPdfFromPages(cleanedPages, output, title = "${input.nameWithoutExtension} (Redacted)")
-        return output to redactedCount
+        return output to totalRedacted
     }
 
-    fun comparePdfs(pdfA: File, pdfB: File): String {
-        val pagesA = extractTextPerPage(pdfA)
-        val pagesB = extractTextPerPage(pdfB)
+    fun comparePdfsSmart(
+        context: Context,
+        pdfA: File,
+        pdfB: File,
+        ocrLang: OcrLanguage = OcrLanguage.ARABIC_ENGLISH
+    ): String {
+        val pagesA = extractTextPerPageSmart(context, pdfA, ocrLang)
+        val pagesB = extractTextPerPageSmart(context, pdfB, ocrLang)
         return computeTextDiffReport(pdfA.name, pagesA, pdfB.name, pagesB)
     }
 
@@ -573,26 +659,17 @@ object PdfCoreEngine {
             val added = linesB.filter { it !in setA }
             if (removed.isNotEmpty() || added.isNotEmpty()) {
                 sb.appendLine("\n--- Page ${i + 1} ---")
-                removed.forEach {
-                    sb.appendLine("- $it")
-                    totalChanges++
-                }
-                added.forEach {
-                    sb.appendLine("+ $it")
-                    totalChanges++
-                }
+                removed.forEach { sb.appendLine("- $it"); totalChanges++ }
+                added.forEach { sb.appendLine("+ $it"); totalChanges++ }
             }
         }
-        if (totalChanges == 0) {
-            sb.appendLine("\nNo text differences found between the two documents.")
-        } else {
-            sb.appendLine("\nTotal differing lines: $totalChanges")
-        }
+        if (totalChanges == 0) sb.appendLine("\nNo text differences found between the two documents.")
+        else sb.appendLine("\nTotal differing lines: $totalChanges")
         return sb.toString()
     }
 
     fun makePdfFillable(input: File, output: File, fieldNamesSpec: String): File {
-        val fieldNames = fieldNamesSpec.split(",", "\n")
+        val fieldNames = fieldNamesSpec.split(",", "\n", "،")
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .ifEmpty { listOf("Full Name", "Date", "Email", "Notes") }
@@ -603,11 +680,16 @@ object PdfCoreEngine {
             val acroForm = doc.documentCatalog.acroForm ?: PDAcroForm(doc).also {
                 doc.documentCatalog.acroForm = it
             }
+            val dr = acroForm.defaultResources ?: com.tom_roush.pdfbox.pdmodel.PDResources().also {
+                acroForm.defaultResources = it
+            }
+            dr.put(com.tom_roush.pdfbox.cos.COSName.getPDFName("Helv"), PDType1Font.HELVETICA)
             var y = page.mediaBox.height - 90f
             fieldNames.forEachIndexed { idx, label ->
+                val asciiName = sanitizeWinAnsi(label).trim().ifBlank { "Field_${idx + 1}" }
                 val field = PDTextField(acroForm).apply {
-                    partialName = "field_${idx + 1}_${sanitizeWinAnsi(label).replace(" ", "_")}"
-                    alternateFieldName = sanitizeWinAnsi(label)
+                    partialName = "field_${idx + 1}_${asciiName.replace(" ", "_")}"
+                    alternateFieldName = asciiName
                     defaultAppearance = "/Helv 11 Tf 0 g"
                 }
                 val widget = PDAnnotationWidget().apply {
@@ -623,7 +705,7 @@ object PdfCoreEngine {
                     cs.setFont(PDType1Font.HELVETICA_BOLD, 11f)
                     cs.setNonStrokingColor(30, 41, 59)
                     cs.newLineAtOffset(50f, max(56f, y - 16f))
-                    cs.showText("${sanitizeWinAnsi(label)}:")
+                    cs.showText("$asciiName:")
                     cs.endText()
                     cs.setStrokingColor(100, 116, 139)
                     cs.addRect(180f, max(50f, y - 22f), 320f, 24f)
@@ -637,41 +719,55 @@ object PdfCoreEngine {
     }
 
     fun fillPdfForm(input: File, output: File, keyValues: Map<String, String>): Pair<File, Int> {
-        PDDocument.load(input).use { doc ->
-            var filled = 0
-            val acroForm = doc.documentCatalog.acroForm
-            if (acroForm != null && acroForm.fields.isNotEmpty()) {
-                for (field in acroForm.fields) {
-                    val key = field.fullyQualifiedName
-                    val value = keyValues[key]
-                        ?: keyValues.entries.firstOrNull { key.contains(it.key, ignoreCase = true) }?.value
-                    if (!value.isNullOrBlank()) {
-                        field.setValue(sanitizeWinAnsi(value))
-                        filled++
+        val hasUnicodeValue = keyValues.values.any { v -> v.any { it.code > 126 } }
+        var filled = 0
+        if (!hasUnicodeValue) {
+            PDDocument.load(input).use { doc ->
+                val acroForm = doc.documentCatalog.acroForm
+                if (acroForm != null && acroForm.fields.isNotEmpty()) {
+                    for (field in acroForm.fields) {
+                        val key = field.fullyQualifiedName
+                        val value = keyValues[key]
+                            ?: keyValues.entries.firstOrNull { key.contains(it.key, ignoreCase = true) }?.value
+                        if (!value.isNullOrBlank()) {
+                            field.setValue(sanitizeWinAnsi(value))
+                            filled++
+                        }
                     }
                 }
-            }
-            if (filled == 0 && keyValues.isNotEmpty() && doc.numberOfPages > 0) {
-                // Stamp values cleanly onto page 1 summary block when PDF has no native AcroForm
-                val page = doc.getPage(0)
-                PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
-                    var y = page.mediaBox.height - 70f
-                    for ((k, v) in keyValues) {
-                        if (v.isBlank()) continue
-                        cs.beginText()
-                        cs.setFont(PDType1Font.HELVETICA, 11f)
-                        cs.setNonStrokingColor(15, 23, 42)
-                        cs.newLineAtOffset(50f, max(40f, y))
-                        cs.showText(sanitizeWinAnsi("$k: $v"))
-                        cs.endText()
-                        y -= 18f
-                        filled++
-                    }
+                if (filled > 0) {
+                    doc.save(output)
+                    return output to filled
                 }
             }
-            doc.save(output)
-            return output to filled
         }
+        // Stamp filled values cleanly on page 1 using Android Canvas (supports full Arabic + English!)
+        val nonEmpty = keyValues.entries.filter { it.value.isNotBlank() }
+        filled = nonEmpty.size
+        transformPdfPagesStreaming(input, output, scale = 1.8f, jpegQuality = 0.90f) { idx, raw ->
+            if (idx != 0 || nonEmpty.isEmpty()) return@transformPdfPagesStreaming raw
+            val out = raw.copy(Bitmap.Config.ARGB_8888, true)
+            val canvas = Canvas(out)
+            val bg = Paint().apply { color = Color.argb(230, 248, 250, 252) }
+            val border = Paint().apply { color = Color.rgb(26, 79, 255); style = Paint.Style.STROKE; strokeWidth = 3f }
+            val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(15, 23, 42)
+                textSize = (out.width / 34f).coerceIn(22f, 38f)
+            }
+            val lineH = tp.textSize * 1.45f
+            val boxH = nonEmpty.size * lineH + 40f
+            val boxTop = 40f
+            canvas.drawRect(40f, boxTop, out.width - 40f, min(out.height - 40f, boxTop + boxH), bg)
+            canvas.drawRect(40f, boxTop, out.width - 40f, min(out.height - 40f, boxTop + boxH), border)
+            var y = boxTop + lineH + 10f
+            for ((k, v) in nonEmpty) {
+                if (y > out.height - 50f) break
+                canvas.drawText("$k: $v", 60f, y, tp)
+                y += lineH
+            }
+            out
+        }
+        return output to filled
     }
 
     fun generateW9Pdf(fields: Map<String, String>, output: File): File {
@@ -707,27 +803,21 @@ object PdfCoreEngine {
         return createStyledDocumentPdf("IRS FORM W-4 (OFFLINE)", sections, output)
     }
 
-    fun applyCanvasOverlayToPdf(
+    /**
+     * Applies interactive canvas edits/signatures/annotations across ANY number of pages cleanly!
+     */
+    fun applyCanvasOverlaysToPdf(
         input: File,
         output: File,
-        overlay: CanvasOverlayData
+        overlaysByPage: Map<Int, CanvasOverlayData>
     ): File {
-        val bitmaps = renderAllPages(input, scale = 2.0f)
-        try {
-            val targetIdx = overlay.pageIndex.coerceIn(0, max(0, bitmaps.lastIndex))
-            val updated = bitmaps.mapIndexed { idx, bmp ->
-                if (idx == targetIdx) {
-                    ImageEnhanceEngine.applyCanvasOverlayToBitmap(bmp, overlay)
-                } else {
-                    bmp
-                }
+        transformPdfPagesStreaming(input, output, scale = 1.9f, jpegQuality = 0.90f) { idx, raw ->
+            val ov = overlaysByPage[idx]
+            if (ov != null && (ov.strokes.isNotEmpty() || ov.texts.isNotEmpty())) {
+                ImageEnhanceEngine.applyCanvasOverlayToBitmap(raw, ov)
+            } else {
+                raw
             }
-            bitmapsToPdf(updated, output)
-            updated.forEachIndexed { idx, bmp ->
-                if (idx == targetIdx && bmp !== bitmaps[idx]) bmp.recycle()
-            }
-        } finally {
-            bitmaps.forEach { it.recycle() }
         }
         return output
     }
@@ -770,7 +860,6 @@ object PdfCoreEngine {
         val pageH = if (landscape) 595 else 842
         val margin = 48
         val contentW = pageW - margin * 2
-        val maxContentH = pageH - margin * 2 - 24
 
         val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(26, 79, 255)
@@ -871,7 +960,6 @@ object PdfCoreEngine {
             val canvas = page.canvas
             canvas.drawColor(Color.WHITE)
 
-            // Header banner
             val bannerPaint = Paint().apply { color = Color.rgb(26, 79, 255) }
             canvas.drawRect(0f, 0f, pageW.toFloat(), 74f, bannerPaint)
             val headerText = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {

@@ -5,14 +5,20 @@
 
 A comprehensive, 100% free, 100% offline Android application implementing all **107 PDF, OCR, Image, Conversion, Editing, and On-Device AI tools** with zero subscriptions, zero ads, and zero cloud uploads.
 
-## Download APK (Direct Link — v1.1.0)
-- **Direct APK Download:** [IJ_FULL_PDF.apk](https://github.com/ijatc2007-star/ij-full-pdf/raw/main/releases/IJ_FULL_PDF.apk) (`50 MB`, Signed APK v2, **Zero Internet Permission**, Android 8.0+)
-- **Latest Release:** [v1.1.0 — Full Arabic OCR + Bilingual Arabic/English](https://github.com/ijatc2007-star/ij-full-pdf/releases/tag/v1.1.0)
+## Download APK (Direct Link — v1.2.0)
+- **Direct APK Download:** [IJ_FULL_PDF.apk](https://github.com/ijatc2007-star/ij-full-pdf/raw/main/releases/IJ_FULL_PDF.apk) (`41 MB`, Signed APK v2, ARM64 + ARMv7, Android 8.0+)
+- **Latest Release:** [v1.2.0 — Major Tool Fixes + Downloadable Offline Arabic Dictionary & Translator](https://github.com/ijatc2007-star/ij-full-pdf/releases/tag/v1.2.0)
 
-## What's New in v1.1.0
-- **Full Offline Arabic + English OCR (Tesseract 5):** Bundled `ara.traineddata` + `eng.traineddata` models with language selector (`العربية + الإنجليزية`, `العربية فقط`, `English Only`), Arabic Unicode searchable PDF text layer (`DejaVuSans.ttf`), RTL Arabic table extraction to Excel, and Arabic financial/invoice OCR.
-- **Full Bilingual Arabic & English App (`العربية` ↔ `EN`):** Instant one-tap language switch in the header with automatic RTL/LTR layout and full Arabic + English translation & dual-language search across all **107 tools**.
-- **100% Air-Gapped Offline:** Zero `INTERNET` permission in the final APK.
+## What's New in v1.2.0
+- **Downloadable Offline Arabic Dictionary & Neural Translator (`القاموس أوفلاين`):**
+  - Dedicated **Dictionary (`القاموس`)** tab in the bottom bar + inline download inside all translation tools.
+  - One-tap download of the ~30 MB **Offline Arabic ↔ English Neural Model** (`ML Kit On-Device Translation`), plus optional French/Spanish/German/Turkish packs — once downloaded, translates entire PDFs, scanned PDFs, images, and sentences **100% offline**.
+  - Built-in instant **Arabic ↔ English Dictionary** (150+ terms + save your own custom offline words).
+- **Major Reliability Fixes Across All 107 Tools:**
+  - **Magic-Byte File Detection:** Never fails on WhatsApp/Telegram/Downloads files with missing extensions or OEM MIME quirks.
+  - **Memory-Safe Streaming Engine:** Processes PDF pages 1-by-1 and reuses a single Tesseract 5 OCR session (5× faster, zero OutOfMemory crashes on large PDFs).
+  - **Automatic Arabic+English OCR Fallback:** `PDF to Word`, `PDF to Excel`, `PDF to TXT/RTF/MD`, `PDF Comparison`, `Replace PDF Text`, `ChatPDF`, and `AI Summarizer` automatically run offline Arabic+English OCR on scanned PDFs.
+  - **Native Arabic Watermarks, Multi-Page Live Canvas Preview, Visual Word Redaction, `ImageDecoder` HEIC/EXIF Support, & AcroForm Auto-Detection.**
 
 ## Features (All 107 Tools Offline)
 - **AI Tools (13):** IJ FULL PDF AI Agent, AI PDF Generator, AI Presentation Maker (PPTX + PDF), AI Invoice Generator, ChatPDF (local BM25 Q&A with page citations), AI Create Mindmaps, AI Summarizer, AI Analysis, ChatYouTube (offline transcript/SRT/VTT Q&A), PDF Form Filler, and Offline Dictionary/Glossary Translation (PDF, Image, Scanned PDF).

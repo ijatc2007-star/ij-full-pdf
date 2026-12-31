@@ -19,10 +19,10 @@ object ToolDispatcher {
         toolId: ToolId,
         inputFiles: List<File>,
         params: ToolParams = ToolParams(),
-        canvasOverlay: CanvasOverlayData? = null
+        canvasOverlaysByPage: Map<Int, CanvasOverlayData> = emptyMap()
     ): ToolExecutionResult = withContext(Dispatchers.IO) {
         try {
-            dispatchInternal(context, toolId, inputFiles, params, canvasOverlay)
+            dispatchInternal(context, toolId, inputFiles, params, canvasOverlaysByPage)
         } catch (e: Exception) {
             ToolExecutionResult(
                 success = false,
@@ -36,7 +36,7 @@ object ToolDispatcher {
         toolId: ToolId,
         inputs: List<File>,
         params: ToolParams,
-        overlay: CanvasOverlayData?
+        overlaysByPage: Map<Int, CanvasOverlayData>
     ): ToolExecutionResult {
         fun firstFile(): File = inputs.firstOrNull()
             ?: throw IllegalArgumentException("Please select an input file first / الرجاء اختيار ملف أولاً.")
@@ -56,17 +56,15 @@ object ToolDispatcher {
                     "Executive Summary\n\nThis $template was generated 100% offline using IJ FULL PDF.\n\nKey Highlights\n• Private on-device creation\n• Clean multi-page formatting\n• Ready to share or print"
                 }
                 val out = FileStorageHelper.createOutputFile(context, "ai_pdf_${title.take(18)}", "pdf")
-                val fullText = "Document Type: $template\n\n$body"
-                PdfCoreEngine.createPdfFromText(fullText, out, title = title)
+                PdfCoreEngine.createPdfFromText("Document Type: $template\n\n$body", out, title = title)
                 ToolExecutionResult(true, "Generated $template PDF offline.", listOf(out))
             }
 
             ToolId.AI_PRESENTATION_MAKER -> {
                 val topic = params.textParam1.ifBlank { "Offline Presentation" }
-                val outline = params.textParam2
                 val pptx = FileStorageHelper.createOutputFile(context, "deck_${topic.take(16)}", "pptx")
                 val pdf = FileStorageHelper.createOutputFile(context, "deck_${topic.take(16)}", "pdf")
-                OfflineAiEngine.generatePresentation(topic, outline, pptx, pdf)
+                OfflineAiEngine.generatePresentation(topic, params.textParam2, pptx, pdf)
                 ToolExecutionResult(true, "Generated PPTX & PDF slide deck offline.", listOf(pptx, pdf))
             }
 
@@ -87,9 +85,7 @@ object ToolDispatcher {
 
             ToolId.CHAT_PDF -> {
                 val pages = if (inputs.isNotEmpty()) {
-                    val extracted = PdfCoreEngine.extractTextPerPage(firstFile())
-                    if (extracted.all { it.isBlank() }) listOf(OcrEngine.ocrFile(context, firstFile(), ocrLang))
-                    else extracted
+                    PdfCoreEngine.extractTextPerPageSmart(context, firstFile(), ocrLang)
                 } else {
                     listOf(params.textParam2)
                 }
@@ -100,8 +96,8 @@ object ToolDispatcher {
             ToolId.AI_CREATE_MINDMAPS -> {
                 val (title, text) = if (inputs.isNotEmpty()) {
                     val f = firstFile()
-                    val t = if (f.extension.equals("pdf", true)) {
-                        PdfCoreEngine.extractAllText(f).ifBlank { OcrEngine.ocrFile(context, f, ocrLang) }
+                    val t = if (FileStorageHelper.isPdfFile(f)) {
+                        PdfCoreEngine.extractTextPerPageSmart(context, f, ocrLang).joinToString("\n\n")
                     } else f.readText(StandardCharsets.UTF_8)
                     f.nameWithoutExtension to t
                 } else {
@@ -112,7 +108,7 @@ object ToolDispatcher {
                 mdOut.writeText(renderMindMapMarkdown(root), StandardCharsets.UTF_8)
                 ToolExecutionResult(
                     success = true,
-                    message = "Generated offline Mind Map (${root.children.size} main branches).",
+                    message = "Generated offline Mind Map (${root.children.size} branches).",
                     outputFiles = listOf(mdOut),
                     mindMapRoot = root
                 )
@@ -120,7 +116,7 @@ object ToolDispatcher {
 
             ToolId.AI_SUMMARIZER -> {
                 val f = firstFile()
-                val text = PdfCoreEngine.extractAllText(f).ifBlank { OcrEngine.ocrFile(context, f, ocrLang) }
+                val text = PdfCoreEngine.extractTextPerPageSmart(context, f, ocrLang).joinToString("\n\n")
                 val count = params.intParam.takeIf { it > 0 } ?: 5
                 val summary = OfflineAiEngine.summarizeText(text, maxSentences = count)
                 val out = FileStorageHelper.createOutputFile(context, "summary_${f.nameWithoutExtension}", "txt")
@@ -130,9 +126,7 @@ object ToolDispatcher {
 
             ToolId.AI_ANALYSIS -> {
                 val f = firstFile()
-                val pages = PdfCoreEngine.extractTextPerPage(f).let { list ->
-                    if (list.all { it.isBlank() }) listOf(OcrEngine.ocrFile(context, f, ocrLang)) else list
-                }
+                val pages = PdfCoreEngine.extractTextPerPageSmart(context, f, ocrLang)
                 val report = OfflineAiEngine.analyzeDocument(pages)
                 val out = FileStorageHelper.createOutputFile(context, "analysis_${f.nameWithoutExtension}", "pdf")
                 PdfCoreEngine.createPdfFromText(report, out, title = "Analysis: ${f.nameWithoutExtension}")
@@ -140,11 +134,7 @@ object ToolDispatcher {
             }
 
             ToolId.CHAT_YOUTUBE -> {
-                val transcript = if (inputs.isNotEmpty()) {
-                    firstFile().readText(StandardCharsets.UTF_8)
-                } else {
-                    params.textParam2
-                }
+                val transcript = if (inputs.isNotEmpty()) firstFile().readText(StandardCharsets.UTF_8) else params.textParam2
                 val cleaned = transcript
                     .replace(Regex("\\d{2}:\\d{2}:\\d{2}[.,]\\d{3}\\s*-->\\s*\\d{2}:\\d{2}:\\d{2}[.,]\\d{3}"), "")
                     .replace(Regex("^\\d+$", RegexOption.MULTILINE), "")
@@ -166,31 +156,40 @@ object ToolDispatcher {
             ToolId.PDF_TRANSLATION -> {
                 val f = firstFile()
                 val lang = params.textParam1.ifBlank { "AR" }
-                val raw = PdfCoreEngine.extractAllText(f).ifBlank { OcrEngine.ocrFile(context, f, ocrLang) }
-                val translated = OfflineAiEngine.translateOffline(raw, lang, params.textParam2)
+                val raw = PdfCoreEngine.extractTextPerPageSmart(context, f, ocrLang).joinToString("\n\n")
+                val (translated, usedNeural) = OfflineArabicTranslator.translateTextOffline(
+                    context, raw, targetLangCode = lang, customGlossarySpec = params.textParam2
+                )
                 val out = FileStorageHelper.createOutputFile(context, "translated_${lang}_${f.nameWithoutExtension}", "pdf")
                 PdfCoreEngine.createPdfFromText(translated, out, title = "Offline Translation ($lang)")
-                ToolExecutionResult(true, "Translated offline ($lang).", listOf(out), textOutput = translated)
+                val modeTag = if (usedNeural) "Neural Offline Pack ✓" else "Built-in Dictionary (download Arabic pack for full sentences)"
+                ToolExecutionResult(true, "Translated offline ($lang • $modeTag).", listOf(out), textOutput = translated)
             }
 
             ToolId.IMAGE_TRANSLATION -> {
                 val f = firstFile()
                 val lang = params.textParam1.ifBlank { "AR" }
                 val ocrText = OcrEngine.ocrFile(context, f, ocrLang)
-                val translated = OfflineAiEngine.translateOffline(ocrText, lang, params.textParam2)
+                val (translated, usedNeural) = OfflineArabicTranslator.translateTextOffline(
+                    context, ocrText, targetLangCode = lang, customGlossarySpec = params.textParam2
+                )
                 val out = FileStorageHelper.createOutputFile(context, "img_translated_$lang", "txt")
                 out.writeText(translated, StandardCharsets.UTF_8)
-                ToolExecutionResult(true, "Arabic/English OCR + offline translation ($lang) complete.", listOf(out), textOutput = translated)
+                val modeTag = if (usedNeural) "Neural Offline Pack ✓" else "Built-in Dictionary"
+                ToolExecutionResult(true, "OCR + offline translation ($lang • $modeTag) complete.", listOf(out), textOutput = translated)
             }
 
             ToolId.TRANSLATE_SCANNED_PDF -> {
                 val f = firstFile()
                 val lang = params.textParam1.ifBlank { "AR" }
                 val ocrText = OcrEngine.ocrFile(context, f, ocrLang)
-                val translated = OfflineAiEngine.translateOffline(ocrText, lang, params.textParam2)
+                val (translated, usedNeural) = OfflineArabicTranslator.translateTextOffline(
+                    context, ocrText, targetLangCode = lang, customGlossarySpec = params.textParam2
+                )
                 val out = FileStorageHelper.createOutputFile(context, "scanned_translated_$lang", "pdf")
                 PdfCoreEngine.createPdfFromText(translated, out, title = "Scanned PDF Translation ($lang)")
-                ToolExecutionResult(true, "Arabic/English OCR + offline translation ($lang) complete.", listOf(out), textOutput = translated)
+                val modeTag = if (usedNeural) "Neural Offline Pack ✓" else "Built-in Dictionary"
+                ToolExecutionResult(true, "OCR + offline translation ($lang • $modeTag) complete.", listOf(out), textOutput = translated)
             }
 
             // =================================================================
@@ -201,9 +200,10 @@ object ToolDispatcher {
             ToolId.AI_STICKER_REMOVER,
             ToolId.IMAGE_TEXT_REMOVER -> {
                 val f = firstFile()
-                val src = ImageEnhanceEngine.decodeBitmapSafe(f, maxDim = 2200)
+                val src = ImageEnhanceEngine.decodeBitmapSafe(f, maxDim = 2000)
+                val firstOverlay = overlaysByPage[0] ?: CanvasOverlayData()
                 val resultBmp = try {
-                    ImageEnhanceEngine.inpaintOverlayStrokes(src, overlay ?: CanvasOverlayData())
+                    ImageEnhanceEngine.inpaintOverlayStrokes(src, firstOverlay)
                 } finally {
                     src.recycle()
                 }
@@ -218,9 +218,10 @@ object ToolDispatcher {
 
             ToolId.IMAGE_TEXT_EDITOR -> {
                 val f = firstFile()
-                val src = ImageEnhanceEngine.decodeBitmapSafe(f, maxDim = 2200)
+                val src = ImageEnhanceEngine.decodeBitmapSafe(f, maxDim = 2000)
+                val firstOverlay = overlaysByPage[0] ?: CanvasOverlayData()
                 val edited = try {
-                    ImageEnhanceEngine.applyCanvasOverlayToBitmap(src, overlay ?: CanvasOverlayData())
+                    ImageEnhanceEngine.applyCanvasOverlayToBitmap(src, firstOverlay)
                 } finally {
                     src.recycle()
                 }
@@ -235,7 +236,7 @@ object ToolDispatcher {
 
             ToolId.IMAGE_HANDWRITING_REMOVER -> {
                 val f = firstFile()
-                val src = ImageEnhanceEngine.decodeBitmapSafe(f, maxDim = 2400)
+                val src = ImageEnhanceEngine.decodeBitmapSafe(f, maxDim = 2200)
                 val cleaned = try {
                     ImageEnhanceEngine.removeHandwriting(src)
                 } finally {
@@ -308,8 +309,8 @@ object ToolDispatcher {
             ToolId.RECEIPT_OCR,
             ToolId.PURCHASE_ORDER_OCR -> {
                 val f = firstFile()
-                val rawText = if (f.extension.equals("pdf", true)) {
-                    PdfCoreEngine.extractAllText(f).ifBlank { OcrEngine.ocrFile(context, f, language = ocrLang) }
+                val rawText = if (FileStorageHelper.isPdfFile(f)) {
+                    PdfCoreEngine.extractTextPerPageSmart(context, f, ocrLang).joinToString("\n")
                 } else {
                     OcrEngine.ocrFile(context, f, language = ocrLang)
                 }
@@ -331,15 +332,15 @@ object ToolDispatcher {
                 )
             }
 
-            ToolId.ENHANCE_SCANNED_PDF -> processPdfPagesWithBitmapTransform(context, firstFile(), "enhanced") { ImageEnhanceEngine.enhanceScan(it) }
-            ToolId.CLEAN_UP_PDF -> processPdfPagesWithBitmapTransform(context, firstFile(), "cleaned") { ImageEnhanceEngine.cleanUpScan(it) }
-            ToolId.PDF_SHADOW_REMOVER -> processPdfPagesWithBitmapTransform(context, firstFile(), "no_shadow") { ImageEnhanceEngine.removeShadow(it) }
-            ToolId.CROP_SCANNED_PDF -> processPdfPagesWithBitmapTransform(context, firstFile(), "autocropped") { ImageEnhanceEngine.autoCropBitmap(it) }
+            ToolId.ENHANCE_SCANNED_PDF -> streamPdfTransform(context, firstFile(), "enhanced") { ImageEnhanceEngine.enhanceScan(it) }
+            ToolId.CLEAN_UP_PDF -> streamPdfTransform(context, firstFile(), "cleaned") { ImageEnhanceEngine.cleanUpScan(it) }
+            ToolId.PDF_SHADOW_REMOVER -> streamPdfTransform(context, firstFile(), "no_shadow") { ImageEnhanceEngine.removeShadow(it) }
+            ToolId.CROP_SCANNED_PDF -> streamPdfTransform(context, firstFile(), "autocropped") { ImageEnhanceEngine.autoCropBitmap(it) }
 
             ToolId.HANDWRITTEN_NOTES_ENHANCER -> {
                 val f = firstFile()
-                if (f.extension.equals("pdf", true)) {
-                    processPdfPagesWithBitmapTransform(context, f, "enhanced_notes") { ImageEnhanceEngine.enhanceHandwrittenNotes(it) }
+                if (FileStorageHelper.isPdfFile(f)) {
+                    streamPdfTransform(context, f, "enhanced_notes") { ImageEnhanceEngine.enhanceHandwrittenNotes(it) }
                 } else {
                     val src = ImageEnhanceEngine.decodeBitmapSafe(f)
                     val enh = try { ImageEnhanceEngine.enhanceHandwrittenNotes(src) } finally { src.recycle() }
@@ -350,12 +351,12 @@ object ToolDispatcher {
             }
 
             // =================================================================
-            // 4. CONVERT (35)
+            // 4. CONVERT (35) — WITH SMART OCR FALLBACK FOR SCANNED PDFs
             // =================================================================
             ToolId.PDF_TO_WORD -> {
                 val f = firstFile()
                 val out = FileStorageHelper.createOutputFile(context, f.nameWithoutExtension, "docx")
-                ConversionEngine.pdfToWordDocx(f, out)
+                ConversionEngine.pdfToWordDocx(context, f, out, ocrLang)
                 ToolExecutionResult(true, "Converted PDF to Word (.docx) offline.", listOf(out))
             }
 
@@ -369,21 +370,21 @@ object ToolDispatcher {
             ToolId.PDF_TO_EXCEL -> {
                 val f = firstFile()
                 val out = FileStorageHelper.createOutputFile(context, f.nameWithoutExtension, "xlsx")
-                ConversionEngine.pdfToExcelXlsx(f, out)
+                ConversionEngine.pdfToExcelXlsx(context, f, out, ocrLang)
                 ToolExecutionResult(true, "Converted PDF to Excel (.xlsx) offline.", listOf(out))
             }
 
             ToolId.PDF_TO_TXT -> {
                 val f = firstFile()
                 val out = FileStorageHelper.createOutputFile(context, f.nameWithoutExtension, "txt")
-                ConversionEngine.pdfToTxt(f, out)
+                ConversionEngine.pdfToTxt(context, f, out, ocrLang)
                 ToolExecutionResult(true, "Extracted plain text (.txt) offline.", listOf(out), textOutput = out.readText())
             }
 
             ToolId.PDF_TO_RTF -> {
                 val f = firstFile()
                 val out = FileStorageHelper.createOutputFile(context, f.nameWithoutExtension, "rtf")
-                ConversionEngine.pdfToRtf(f, out)
+                ConversionEngine.pdfToRtf(context, f, out, ocrLang)
                 ToolExecutionResult(true, "Converted PDF to Rich Text (.rtf) offline.", listOf(out))
             }
 
@@ -414,7 +415,7 @@ object ToolDispatcher {
             ToolId.PDF_TO_MARKDOWN -> {
                 val f = firstFile()
                 val out = FileStorageHelper.createOutputFile(context, f.nameWithoutExtension, "md")
-                ConversionEngine.pdfToMarkdown(f, out)
+                ConversionEngine.pdfToMarkdown(context, f, out, ocrLang)
                 ToolExecutionResult(true, "Converted PDF to Markdown (.md) offline.", listOf(out), textOutput = out.readText())
             }
 
@@ -447,10 +448,10 @@ object ToolDispatcher {
             }
 
             ToolId.TXT_TO_PDF -> {
-                val f = firstFile()
-                val out = FileStorageHelper.createOutputFile(context, f.nameWithoutExtension, "pdf")
-                ConversionEngine.txtToPdf(f, out)
-                ToolExecutionResult(true, "Converted TXT file to PDF offline.", listOf(out))
+                val out = FileStorageHelper.createOutputFile(context, inputs.firstOrNull()?.nameWithoutExtension ?: "text_doc", "pdf")
+                if (inputs.isNotEmpty()) ConversionEngine.txtToPdf(firstFile(), out)
+                else PdfCoreEngine.createPdfFromText(params.textParam1.ifBlank { throw IllegalArgumentException("Select a .txt file or paste text.") }, out)
+                ToolExecutionResult(true, "Converted TXT to PDF offline.", listOf(out))
             }
 
             ToolId.RTF_TO_PDF -> {
@@ -461,9 +462,9 @@ object ToolDispatcher {
             }
 
             ToolId.MARKDOWN_TO_PDF -> {
-                val f = firstFile()
-                val out = FileStorageHelper.createOutputFile(context, f.nameWithoutExtension, "pdf")
-                ConversionEngine.markdownToPdf(f, out)
+                val out = FileStorageHelper.createOutputFile(context, inputs.firstOrNull()?.nameWithoutExtension ?: "markdown_doc", "pdf")
+                if (inputs.isNotEmpty()) ConversionEngine.markdownToPdf(firstFile(), out)
+                else PdfCoreEngine.createPdfFromText(ConversionEngine.markdownToFormattedPlainText(params.textParam1.ifBlank { throw IllegalArgumentException("Select a .md file or paste Markdown.") }), out)
                 ToolExecutionResult(true, "Converted Markdown to PDF offline.", listOf(out))
             }
 
@@ -489,10 +490,10 @@ object ToolDispatcher {
             }
 
             ToolId.HTML_TO_PDF -> {
-                val f = firstFile()
-                val out = FileStorageHelper.createOutputFile(context, f.nameWithoutExtension, "pdf")
-                ConversionEngine.htmlToPdf(f, out)
-                ToolExecutionResult(true, "Converted HTML page to PDF offline.", listOf(out))
+                val out = FileStorageHelper.createOutputFile(context, inputs.firstOrNull()?.nameWithoutExtension ?: "html_doc", "pdf")
+                if (inputs.isNotEmpty()) ConversionEngine.htmlToPdf(firstFile(), out)
+                else PdfCoreEngine.createPdfFromText(ConversionEngine.stripHtmlToStructuredText(params.textParam1.ifBlank { throw IllegalArgumentException("Select an HTML file or paste HTML.") }), out)
+                ToolExecutionResult(true, "Converted HTML to PDF offline.", listOf(out))
             }
 
             ToolId.EPUB_TO_PDF -> {
@@ -573,8 +574,9 @@ object ToolDispatcher {
             ToolId.SIGN_PDF -> {
                 val f = firstFile()
                 val out = FileStorageHelper.createOutputFile(context, "${toolId.name.lowercase()}_${f.nameWithoutExtension}", "pdf")
-                PdfCoreEngine.applyCanvasOverlayToPdf(f, out, overlay ?: CanvasOverlayData())
-                ToolExecutionResult(true, "Saved edited PDF with your changes offline.", listOf(out))
+                PdfCoreEngine.applyCanvasOverlaysToPdf(f, out, overlaysByPage)
+                val editedPages = overlaysByPage.values.count { it.strokes.isNotEmpty() || it.texts.isNotEmpty() }
+                ToolExecutionResult(true, "Saved edited PDF ($editedPages modified page(s)) offline.", listOf(out))
             }
 
             ToolId.WORD_EDITOR -> {
@@ -600,23 +602,19 @@ object ToolDispatcher {
             ToolId.REPLACE_PDF_TEXT -> {
                 val f = firstFile()
                 val out = FileStorageHelper.createOutputFile(context, "replaced_${f.nameWithoutExtension}", "pdf")
-                val (_, count) = PdfCoreEngine.replacePdfText(f, out, params.textParam1, params.textParam2)
+                val (_, count) = PdfCoreEngine.replacePdfTextSmart(context, f, out, params.textParam1, params.textParam2, ocrLang)
                 ToolExecutionResult(true, "Replaced $count occurrence(s) offline.", listOf(out))
             }
 
             ToolId.EDIT_SCANNED_PDF_TEXT -> {
                 val f = firstFile()
-                val edited = if (params.textParam1.isNotBlank()) {
-                    params.textParam1
-                } else {
-                    OcrEngine.ocrFile(context, f, language = ocrLang)
-                }
+                val edited = params.textParam1.ifBlank { OcrEngine.ocrFile(context, f, language = ocrLang) }
                 val out = FileStorageHelper.createOutputFile(context, "edited_scan_${f.nameWithoutExtension}", "pdf")
                 PdfCoreEngine.createPdfFromText(edited, out, title = f.nameWithoutExtension)
                 ToolExecutionResult(true, "Rebuilt PDF from edited OCR text offline.", listOf(out), textOutput = edited)
             }
 
-            ToolId.PDF_HANDWRITING_REMOVER -> processPdfPagesWithBitmapTransform(context, firstFile(), "no_handwriting") {
+            ToolId.PDF_HANDWRITING_REMOVER -> streamPdfTransform(context, firstFile(), "no_handwriting") {
                 ImageEnhanceEngine.removeHandwriting(it)
             }
 
@@ -726,23 +724,15 @@ object ToolDispatcher {
 
             ToolId.DESKEW_PDF -> {
                 val f = firstFile()
-                val bitmaps = PdfCoreEngine.renderAllPages(f, scale = 1.8f, maxPages = 25)
-                val deskewed = mutableListOf<Bitmap>()
+                val out = FileStorageHelper.createOutputFile(context, "deskewed_${f.nameWithoutExtension}", "pdf")
                 val angles = mutableListOf<Float>()
-                try {
-                    for (bmp in bitmaps) {
-                        val (fixed, deg) = ImageEnhanceEngine.deskewBitmap(bmp)
-                        deskewed.add(fixed)
-                        angles.add(deg)
-                    }
-                    val out = FileStorageHelper.createOutputFile(context, "deskewed_${f.nameWithoutExtension}", "pdf")
-                    PdfCoreEngine.bitmapsToPdf(deskewed, out)
-                    val summary = angles.mapIndexed { i, d -> "Page ${i + 1}: ${d}°" }.joinToString(", ")
-                    ToolExecutionResult(true, "Deskewed ${deskewed.size} page(s). ($summary)", listOf(out))
-                } finally {
-                    bitmaps.forEach { it.recycle() }
-                    deskewed.forEach { it.recycle() }
+                val count = PdfCoreEngine.transformPdfPagesStreaming(f, out, scale = 1.7f) { _, raw ->
+                    val (fixed, deg) = ImageEnhanceEngine.deskewBitmap(raw)
+                    angles.add(deg)
+                    fixed
                 }
+                val summary = angles.mapIndexed { i, d -> "P.${i + 1}: ${d}°" }.joinToString(", ")
+                ToolExecutionResult(true, "Deskewed $count page(s). ($summary)", listOf(out))
             }
 
             ToolId.COMPRESS_PDF -> {
@@ -768,7 +758,7 @@ object ToolDispatcher {
                 val enhanced = mutableListOf<Bitmap>()
                 try {
                     for (imgFile in inputs) {
-                        val raw = ImageEnhanceEngine.decodeBitmapSafe(imgFile, maxDim = 2200)
+                        val raw = ImageEnhanceEngine.decodeBitmapSafe(imgFile, maxDim = 2000)
                         val step1 = ImageEnhanceEngine.removeShadow(raw)
                         raw.recycle()
                         val step2 = ImageEnhanceEngine.autoCropBitmap(step1)
@@ -781,7 +771,7 @@ object ToolDispatcher {
                     PdfCoreEngine.bitmapsToPdf(enhanced, out)
                     ToolExecutionResult(true, "Scanned & enhanced ${enhanced.size} page(s) into PDF.", listOf(out))
                 } finally {
-                    enhanced.forEach { it.recycle() }
+                    enhanced.forEach { if (!it.isRecycled) it.recycle() }
                 }
             }
 
@@ -833,7 +823,7 @@ object ToolDispatcher {
 
             ToolId.PDF_COMPARISON -> {
                 require(inputs.size >= 2) { "Select 2 PDF files to compare." }
-                val report = PdfCoreEngine.comparePdfs(inputs[0], inputs[1])
+                val report = PdfCoreEngine.comparePdfsSmart(context, inputs[0], inputs[1], ocrLang)
                 val out = FileStorageHelper.createOutputFile(context, "pdf_diff_report", "txt")
                 out.writeText(report, StandardCharsets.UTF_8)
                 ToolExecutionResult(true, "Completed page-by-page PDF comparison.", listOf(out), textOutput = report)
@@ -842,60 +832,47 @@ object ToolDispatcher {
             ToolId.PDF_REDACTION -> {
                 val f = firstFile()
                 val out = FileStorageHelper.createOutputFile(context, "redacted_${f.nameWithoutExtension}", "pdf")
-                val (_, count) = PdfCoreEngine.redactPdf(f, out, params.textParam1)
-                ToolExecutionResult(true, "Permanently redacted $count sensitive match(es).", listOf(out))
+                val (_, count) = PdfCoreEngine.redactPdfVisually(context, f, out, params.textParam1, ocrLang)
+                ToolExecutionResult(true, "Permanently blacked out $count sensitive match(es) on original pages.", listOf(out))
             }
         }
     }
 
-    private fun processPdfPagesWithBitmapTransform(
+    private fun streamPdfTransform(
         context: Context,
         pdf: File,
         prefix: String,
         transform: (Bitmap) -> Bitmap
     ): ToolExecutionResult {
-        val rawPages = PdfCoreEngine.renderAllPages(pdf, scale = 1.8f, maxPages = 25)
-        val processed = mutableListOf<Bitmap>()
-        try {
-            for (p in rawPages) {
-                processed.add(transform(p))
-            }
-            val out = FileStorageHelper.createOutputFile(context, "${prefix}_${pdf.nameWithoutExtension}", "pdf")
-            PdfCoreEngine.bitmapsToPdf(processed, out)
-            return ToolExecutionResult(true, "Processed ${processed.size} page(s) offline.", listOf(out))
-        } finally {
-            rawPages.forEach { it.recycle() }
-            processed.forEach { it.recycle() }
-        }
+        val out = FileStorageHelper.createOutputFile(context, "${prefix}_${pdf.nameWithoutExtension}", "pdf")
+        val count = PdfCoreEngine.transformPdfPagesStreaming(pdf, out, scale = 1.7f) { _, raw -> transform(raw) }
+        return ToolExecutionResult(true, "Processed $count page(s) offline.", listOf(out))
     }
 
-    /**
-     * Bilingual (Arabic + English) Offline AI Agent pipeline.
-     */
     private suspend fun runAiAgentPipeline(
         context: Context,
         inputs: List<File>,
         instruction: String
     ): ToolExecutionResult {
         val cmd = instruction.lowercase(Locale.US)
-        require(cmd.isNotBlank()) { "Write a task in English or Arabic (e.g. 'compress and watermark CONFIDENTIAL' or 'دمج وضغط' or 'استخراج النص عربي')." }
+        require(cmd.isNotBlank()) { "Write a task in English or Arabic (e.g. 'compress and watermark CONFIDENTIAL' or 'دمج وضغط' or 'ترجمة عربي')." }
 
         val logs = mutableListOf<String>()
         var currentFiles = inputs
 
         if ((cmd.contains("merge") || cmd.contains("دمج")) && currentFiles.size >= 2) {
-            val res = dispatchInternal(context, ToolId.MERGE_PDF, currentFiles, ToolParams(), null)
+            val res = dispatchInternal(context, ToolId.MERGE_PDF, currentFiles, ToolParams(), emptyMap())
             logs.add("✓ Merge / دمج")
             currentFiles = res.outputFiles
         }
         if ((cmd.contains("shadow") || cmd.contains("ظل")) && currentFiles.isNotEmpty()) {
-            val res = dispatchInternal(context, ToolId.PDF_SHADOW_REMOVER, currentFiles, ToolParams(), null)
-            logs.add("✓ Remove Shadow / إزالة الظل")
+            val res = dispatchInternal(context, ToolId.PDF_SHADOW_REMOVER, currentFiles, ToolParams(), emptyMap())
+            logs.add("✓ Remove Shadow")
             currentFiles = res.outputFiles
         }
         if ((cmd.contains("enhance") || cmd.contains("clean") || cmd.contains("تحسين") || cmd.contains("تنظيف")) && currentFiles.isNotEmpty()) {
-            val res = dispatchInternal(context, ToolId.ENHANCE_SCANNED_PDF, currentFiles, ToolParams(), null)
-            logs.add("✓ Enhance / تحسين")
+            val res = dispatchInternal(context, ToolId.ENHANCE_SCANNED_PDF, currentFiles, ToolParams(), emptyMap())
+            logs.add("✓ Enhance")
             currentFiles = res.outputFiles
         }
         if ((cmd.contains("rotate") || cmd.contains("تدوير")) && currentFiles.isNotEmpty()) {
@@ -904,49 +881,54 @@ object ToolDispatcher {
                 cmd.contains("270") -> 270
                 else -> 90
             }
-            val res = dispatchInternal(context, ToolId.ROTATE_PDF, currentFiles, ToolParams(intParam = deg), null)
+            val res = dispatchInternal(context, ToolId.ROTATE_PDF, currentFiles, ToolParams(intParam = deg), emptyMap())
             logs.add("✓ Rotate ${deg}°")
             currentFiles = res.outputFiles
         }
         if ((cmd.contains("compress") || cmd.contains("ضغط")) && currentFiles.isNotEmpty()) {
-            val res = dispatchInternal(context, ToolId.COMPRESS_PDF, currentFiles, ToolParams(intParam = 50), null)
-            logs.add("✓ Compress / ضغط")
+            val res = dispatchInternal(context, ToolId.COMPRESS_PDF, currentFiles, ToolParams(intParam = 50), emptyMap())
+            logs.add("✓ Compress")
             currentFiles = res.outputFiles
         }
         if ((cmd.contains("watermark") || cmd.contains("علامة مائية")) && !cmd.contains("remove") && !cmd.contains("إزالة") && currentFiles.isNotEmpty()) {
             val wm = Regex("watermark\\s+([A-Za-z0-9 _-]{2,24})", RegexOption.IGNORE_CASE).find(instruction)?.groupValues?.get(1)?.trim()
                 ?: "CONFIDENTIAL"
-            val res = dispatchInternal(context, ToolId.WATERMARK_PDF, currentFiles, ToolParams(textParam1 = wm, floatParam = 0.25f), null)
+            val res = dispatchInternal(context, ToolId.WATERMARK_PDF, currentFiles, ToolParams(textParam1 = wm, floatParam = 0.25f), emptyMap())
             logs.add("✓ Watermark '$wm'")
             currentFiles = res.outputFiles
         }
         if ((cmd.contains("remove watermark") || cmd.contains("إزالة العلامة")) && currentFiles.isNotEmpty()) {
-            val res = dispatchInternal(context, ToolId.PDF_WATERMARK_REMOVER, currentFiles, ToolParams(), null)
+            val res = dispatchInternal(context, ToolId.PDF_WATERMARK_REMOVER, currentFiles, ToolParams(), emptyMap())
             logs.add("✓ Remove Watermark")
             currentFiles = res.outputFiles
         }
         if ((cmd.contains("searchable") || cmd.contains("قابل للبحث")) && currentFiles.isNotEmpty()) {
-            val res = dispatchInternal(context, ToolId.MAKE_PDF_SEARCHABLE, currentFiles, ToolParams(textParam4 = "ara+eng"), null)
+            val res = dispatchInternal(context, ToolId.MAKE_PDF_SEARCHABLE, currentFiles, ToolParams(textParam4 = "ara+eng"), emptyMap())
             logs.add("✓ Make Searchable (AR+EN)")
             currentFiles = res.outputFiles
         }
+        if ((cmd.contains("translate") || cmd.contains("ترجمة")) && currentFiles.isNotEmpty()) {
+            val res = dispatchInternal(context, ToolId.PDF_TRANSLATION, currentFiles, ToolParams(textParam1 = "AR", textParam4 = "ara+eng"), emptyMap())
+            logs.add("✓ Translate Offline")
+            return res.copy(message = logs.joinToString(" -> "))
+        }
         if ((cmd.contains("word") || cmd.contains("docx") || cmd.contains("وورد")) && currentFiles.isNotEmpty()) {
-            val res = dispatchInternal(context, ToolId.PDF_TO_WORD, currentFiles, ToolParams(), null)
+            val res = dispatchInternal(context, ToolId.PDF_TO_WORD, currentFiles, ToolParams(), emptyMap())
             logs.add("✓ Word (.docx)")
             return res.copy(message = logs.joinToString(" -> "))
         }
         if ((cmd.contains("excel") || cmd.contains("xlsx") || cmd.contains("اكسل") || cmd.contains("إكسل")) && currentFiles.isNotEmpty()) {
-            val res = dispatchInternal(context, ToolId.PDF_TO_EXCEL, currentFiles, ToolParams(), null)
+            val res = dispatchInternal(context, ToolId.PDF_TO_EXCEL, currentFiles, ToolParams(), emptyMap())
             logs.add("✓ Excel (.xlsx)")
             return res.copy(message = logs.joinToString(" -> "))
         }
         if ((cmd.contains("summar") || cmd.contains("تلخيص") || cmd.contains("ملخص")) && currentFiles.isNotEmpty()) {
-            val res = dispatchInternal(context, ToolId.AI_SUMMARIZER, currentFiles, ToolParams(intParam = 5), null)
-            logs.add("✓ Summary / تلخيص")
+            val res = dispatchInternal(context, ToolId.AI_SUMMARIZER, currentFiles, ToolParams(intParam = 5), emptyMap())
+            logs.add("✓ Summary")
             return res.copy(message = logs.joinToString(" -> "))
         }
         if ((cmd.contains("ocr") || cmd.contains("استخراج النص") || cmd.contains("عربي")) && currentFiles.isNotEmpty()) {
-            val res = dispatchInternal(context, ToolId.OCR, currentFiles, ToolParams(textParam4 = "ara+eng"), null)
+            val res = dispatchInternal(context, ToolId.OCR, currentFiles, ToolParams(textParam4 = "ara+eng"), emptyMap())
             logs.add("✓ Arabic+English OCR")
             return res.copy(message = logs.joinToString(" -> "))
         }
@@ -954,7 +936,7 @@ object ToolDispatcher {
         if (logs.isEmpty()) {
             return ToolExecutionResult(
                 success = false,
-                message = "Try commands like: 'merge and compress', 'ocr', 'summarize', 'convert to word', أو بالعربية: 'دمج وضغط'، 'استخراج النص'، 'تلخيص'، 'تحويل وورد'."
+                message = "Try: 'merge and compress', 'translate', 'ocr', 'summarize', 'convert to word', أو بالعربية: 'دمج وضغط'، 'ترجمة'، 'استخراج النص'، 'تلخيص'."
             )
         }
         return ToolExecutionResult(

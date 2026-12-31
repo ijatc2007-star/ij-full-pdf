@@ -23,6 +23,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.UploadFile
@@ -49,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,6 +70,7 @@ import com.lightpdf.offline.engine.FileStorageHelper
 import com.lightpdf.offline.engine.ImageEnhanceEngine
 import com.lightpdf.offline.engine.OcrEngine
 import com.lightpdf.offline.engine.OcrLanguage
+import com.lightpdf.offline.engine.OfflineArabicTranslator
 import com.lightpdf.offline.engine.PdfCoreEngine
 import com.lightpdf.offline.engine.ToolDispatcher
 import com.lightpdf.offline.model.CanvasOverlayData
@@ -82,6 +86,8 @@ import com.lightpdf.offline.ui.i18n.AppLang
 import com.lightpdf.offline.ui.i18n.LocalAppLang
 import com.lightpdf.offline.ui.i18n.ToolLocalization
 import com.lightpdf.offline.ui.i18n.tr
+import com.lightpdf.offline.ui.theme.BrandBlue
+import com.lightpdf.offline.ui.theme.BrandEmerald
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -103,7 +109,15 @@ private val ocrPoweredTools = setOf(
     ToolId.MAKE_PDF_SEARCHABLE,
     ToolId.IMAGE_TRANSLATION,
     ToolId.TRANSLATE_SCANNED_PDF,
-    ToolId.EDIT_SCANNED_PDF_TEXT
+    ToolId.PDF_TRANSLATION,
+    ToolId.EDIT_SCANNED_PDF_TEXT,
+    ToolId.PDF_REDACTION
+)
+
+private val translationTools = setOf(
+    ToolId.PDF_TRANSLATION,
+    ToolId.IMAGE_TRANSLATION,
+    ToolId.TRANSLATE_SCANNED_PDF
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -146,6 +160,15 @@ fun ToolWorkspaceScreen(
     }
     var boolParam by remember(tool.id) { mutableStateOf(false) }
 
+    // Offline Arabic translation model state (shown inside translation tools)
+    var isArabicPackReady by remember(tool.id) { mutableStateOf(false) }
+    var isDownloadingPack by remember(tool.id) { mutableStateOf(false) }
+    LaunchedEffect(tool.id) {
+        if (tool.id in translationTools) {
+            isArabicPackReady = OfflineArabicTranslator.isArabicEnglishReady()
+        }
+    }
+
     val formFields = remember(tool.id) {
         mutableStateOf(
             when (tool.id) {
@@ -173,10 +196,11 @@ fun ToolWorkspaceScreen(
         )
     }
 
+    // Multi-page canvas overlay map!
     var canvasBitmap by remember(tool.id) { mutableStateOf<Bitmap?>(null) }
     var canvasPageIndex by remember(tool.id) { mutableIntStateOf(0) }
     var canvasPageCount by remember(tool.id) { mutableIntStateOf(1) }
-    var canvasOverlay by remember(tool.id) { mutableStateOf(CanvasOverlayData()) }
+    val canvasOverlaysByPage = remember(tool.id) { mutableStateMapOf<Int, CanvasOverlayData>() }
 
     val chatMessages = remember(tool.id) { mutableStateListOf<ChatMessage>() }
     var chatInput by remember(tool.id) { mutableStateOf("") }
@@ -198,21 +222,28 @@ fun ToolWorkspaceScreen(
                 } else {
                     selectedFiles.clear()
                     selectedFiles.add(f)
+                    canvasOverlaysByPage.clear()
                 }
                 result = null
                 canvasPageIndex = 0
+
                 if (tool.id == ToolId.WORD_EDITOR) {
                     text1 = f.nameWithoutExtension
                     text2 = withContext(Dispatchers.IO) { ConversionEngine.extractTextFromDocx(f) }
                 } else if (tool.id == ToolId.MARKDOWN_EDITOR) {
                     text1 = f.nameWithoutExtension
                     text2 = withContext(Dispatchers.IO) { f.readText() }
-                } else if (tool.id == ToolId.METADATA_EDITOR) {
+                } else if (tool.id == ToolId.METADATA_EDITOR && FileStorageHelper.isPdfFile(f)) {
                     val meta = withContext(Dispatchers.IO) { PdfCoreEngine.readMetadata(f) }
                     text1 = meta["Title"].orEmpty()
                     text2 = meta["Author"].orEmpty()
                     text3 = meta["Subject"].orEmpty()
                     text4 = meta["Keywords"].orEmpty()
+                } else if (tool.id == ToolId.PDF_FORM_FILLER && FileStorageHelper.isPdfFile(f)) {
+                    val detected = withContext(Dispatchers.IO) { PdfCoreEngine.readFormFields(f) }
+                    if (detected.isNotEmpty()) {
+                        text1 = detected.entries.joinToString("\n") { "${it.key}=${it.value}" }
+                    }
                 } else if (tool.id == ToolId.EDIT_SCANNED_PDF_TEXT) {
                     isRunning = true
                     text1 = withContext(Dispatchers.IO) {
@@ -241,7 +272,7 @@ fun ToolWorkspaceScreen(
         val file = selectedFiles.firstOrNull() ?: return@LaunchedEffect
         try {
             val (cnt, bmp) = withContext(Dispatchers.IO) {
-                if (file.extension.equals("pdf", ignoreCase = true)) {
+                if (FileStorageHelper.isPdfFile(file)) {
                     PdfCoreEngine.getPageCount(file) to PdfCoreEngine.renderPageBitmap(file, canvasPageIndex, scale = 1.6f)
                 } else {
                     1 to ImageEnhanceEngine.decodeBitmapSafe(file, maxDim = 1600)
@@ -259,6 +290,7 @@ fun ToolWorkspaceScreen(
     }
 
     fun launchPicker() {
+        // Use universal */* for ANY_DOCUMENT or mixed pickers so Android OEM pickers never grey out files!
         val mimes = tool.mimeTypes.toTypedArray()
         when (tool.uiMode) {
             ToolUiMode.MULTI_PDF, ToolUiMode.MULTI_IMAGE, ToolUiMode.SCANNER, ToolUiMode.AI_AGENT ->
@@ -286,7 +318,7 @@ fun ToolWorkspaceScreen(
                 toolId = tool.id,
                 inputFiles = selectedFiles.toList(),
                 params = params,
-                canvasOverlay = canvasOverlay
+                canvasOverlaysByPage = canvasOverlaysByPage.toMap()
             )
             isRunning = false
         }
@@ -336,7 +368,55 @@ fun ToolWorkspaceScreen(
                 )
             }
 
-            // OCR Language Selector (Full Arabic + English Offline Tesseract 5)
+            // Inline Offline Arabic Pack Download Banner inside Translation Tools
+            if (tool.id in translationTools) {
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isArabicPackReady) BrandEmerald.copy(alpha = 0.10f) else BrandBlue.copy(alpha = 0.08f)
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = if (isArabicPackReady) Icons.Rounded.CheckCircle else Icons.Rounded.CloudDownload,
+                                contentDescription = null,
+                                tint = if (isArabicPackReady) BrandEmerald else BrandBlue
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (isArabicPackReady)
+                                    tr(lang, "القاموس العصبي العربي ↔ الإنجليزي جاهز 100% أوفلاين", "Offline Arabic ↔ English Neural Pack Ready")
+                                else
+                                    tr(lang, "نزّل القاموس العربي أوفلاين (~30 MB) للترجمة الكاملة بدون إنترنت", "Download Offline Arabic Pack (~30 MB) for full neural translation"),
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        if (!isArabicPackReady) {
+                            Button(
+                                enabled = !isDownloadingPack,
+                                onClick = {
+                                    scope.launch {
+                                        isDownloadingPack = true
+                                        OfflineArabicTranslator.downloadArabicAndEnglishPack(requireWifi = false)
+                                        isArabicPackReady = OfflineArabicTranslator.isArabicEnglishReady()
+                                        isDownloadingPack = false
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    if (isDownloadingPack) tr(lang, "جاري التنزيل...", "Downloading...")
+                                    else tr(lang, "تنزيل القاموس العربي أوفلاين الآن", "Download Offline Arabic Pack")
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // OCR Language Selector
             if (tool.id in ocrPoweredTools) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
@@ -349,13 +429,10 @@ fun ToolWorkspaceScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OcrLanguage.entries.forEach { ocrOpt ->
-                            val selected = OcrLanguage.fromCode(text4) == ocrOpt
                             FilterChip(
-                                selected = selected,
+                                selected = OcrLanguage.fromCode(text4) == ocrOpt,
                                 onClick = { text4 = ocrOpt.tessCode },
-                                label = {
-                                    Text(if (lang == AppLang.AR) ocrOpt.labelAr else ocrOpt.labelEn)
-                                }
+                                label = { Text(if (lang == AppLang.AR) ocrOpt.labelAr else ocrOpt.labelEn) }
                             )
                         }
                     }
@@ -396,10 +473,13 @@ fun ToolWorkspaceScreen(
 
                     if (tool.uiMode == ToolUiMode.SCANNER) {
                         OutlinedButton(onClick = {
-                            val imgFile = File(FileStorageHelper.workDir(context), "scan_${System.currentTimeMillis()}.jpg")
-                            pendingCameraFile = imgFile
-                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", imgFile)
-                            cameraLauncher.launch(uri)
+                            try {
+                                val imgFile = File(FileStorageHelper.workDir(context), "scan_${System.currentTimeMillis()}.jpg")
+                                pendingCameraFile = imgFile
+                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", imgFile)
+                                cameraLauncher.launch(uri)
+                            } catch (_: Exception) {
+                            }
                         }) {
                             Icon(Icons.Rounded.CameraAlt, contentDescription = "Camera")
                             Spacer(modifier = Modifier.width(4.dp))
@@ -450,14 +530,16 @@ fun ToolWorkspaceScreen(
                             ToolId.AI_STICKER_REMOVER,
                             ToolId.IMAGE_TEXT_REMOVER
                         )
+                        val curOverlay = canvasOverlaysByPage[canvasPageIndex] ?: CanvasOverlayData(pageIndex = canvasPageIndex)
                         InteractiveCanvasEditor(
                             previewBitmap = bmp,
                             pageIndex = canvasPageIndex,
                             pageCount = canvasPageCount,
+                            currentPageOverlay = curOverlay,
                             isRemovalBrushMode = isRemoval,
                             defaultEraserMode = tool.id == ToolId.PDF_ERASER,
                             onPageChange = { canvasPageIndex = it },
-                            onOverlayChanged = { canvasOverlay = it }
+                            onPageOverlayChanged = { pIdx, ov -> canvasOverlaysByPage[pIdx] = ov }
                         )
                     } else {
                         Text(
@@ -561,7 +643,6 @@ fun ToolWorkspaceScreen(
                         value = text1,
                         onValueChange = { text1 = it },
                         label = { Text(tr(lang, "اكتب المهمة بالعربية أو الإنجليزية", "Describe your offline PDF task")) },
-                        placeholder = { Text(tr(lang, "مثال: دمج وضغط أو استخراج النص عربي", "e.g. compress and watermark CONFIDENTIAL")) },
                         minLines = 2,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -570,9 +651,9 @@ fun ToolWorkspaceScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         val presets = if (lang == AppLang.AR) {
-                            listOf("استخراج النص عربي", "دمج وضغط", "إزالة الظل وجعل PDF قابل للبحث", "تحويل وورد", "تحويل إكسل", "تلخيص")
+                            listOf("استخراج النص عربي", "ترجمة عربي", "دمج وضغط", "إزالة الظل وجعل PDF قابل للبحث", "تحويل وورد", "تحويل إكسل", "تلخيص")
                         } else {
-                            listOf("ocr", "compress and watermark CONFIDENTIAL", "remove shadow and make searchable", "merge and compress", "convert to word", "convert to excel", "summarize")
+                            listOf("ocr", "translate", "compress and watermark CONFIDENTIAL", "remove shadow and make searchable", "merge and compress", "convert to word", "summarize")
                         }
                         presets.forEach { cmd ->
                             FilterChip(selected = text1 == cmd, onClick = { text1 = cmd }, label = { Text(cmd) })
@@ -581,66 +662,23 @@ fun ToolWorkspaceScreen(
                 }
 
                 ToolUiMode.MINDMAP -> {
-                    OutlinedTextField(
-                        value = text1,
-                        onValueChange = { text1 = it },
-                        label = { Text(tr(lang, "العنوان الرئيسي للخريطة", "Central Topic Title")) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = text2,
-                        onValueChange = { text2 = it },
-                        label = { Text(tr(lang, "أو الصق ملاحظات وعناوين (اختياري عند اختيار PDF)", "Or Paste Outline / Notes")) },
-                        minLines = 4,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    OutlinedTextField(value = text1, onValueChange = { text1 = it }, label = { Text(tr(lang, "العنوان الرئيسي للخريطة", "Central Topic Title")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(value = text2, onValueChange = { text2 = it }, label = { Text(tr(lang, "أو الصق ملاحظات وعناوين (اختياري عند اختيار PDF)", "Or Paste Outline / Notes")) }, minLines = 4, modifier = Modifier.fillMaxWidth())
                 }
 
                 ToolUiMode.GENERATOR_PDF -> {
-                    OutlinedTextField(
-                        value = text1,
-                        onValueChange = { text1 = it },
-                        label = { Text(tr(lang, "عنوان المستند", "Document Title")) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+                    OutlinedTextField(value = text1, onValueChange = { text1 = it }, label = { Text(tr(lang, "عنوان المستند", "Document Title")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("Report", "Resume", "Proposal", "Study Notes", "Letter").forEach { tpl ->
-                            FilterChip(
-                                selected = text2 == tpl || (text2.isEmpty() && tpl == "Report"),
-                                onClick = { text2 = tpl },
-                                label = { Text(tpl) }
-                            )
+                            FilterChip(selected = text2 == tpl || (text2.isEmpty() && tpl == "Report"), onClick = { text2 = tpl }, label = { Text(tpl) })
                         }
                     }
-                    OutlinedTextField(
-                        value = text3,
-                        onValueChange = { text3 = it },
-                        label = { Text(tr(lang, "محتوى المستند والفقرات", "Document Content / Sections")) },
-                        minLines = 6,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    OutlinedTextField(value = text3, onValueChange = { text3 = it }, label = { Text(tr(lang, "محتوى المستند والفقرات", "Document Content / Sections")) }, minLines = 6, modifier = Modifier.fillMaxWidth())
                 }
 
                 ToolUiMode.GENERATOR_PPT -> {
-                    OutlinedTextField(
-                        value = text1,
-                        onValueChange = { text1 = it },
-                        label = { Text(tr(lang, "موضوع العرض التقديمي", "Presentation Topic")) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = text2,
-                        onValueChange = { text2 = it },
-                        label = { Text(tr(lang, "محتوى الشرائح (افصل بين الشرائح بسطر فارغ)", "Slides Outline (separate slides with blank line)")) },
-                        minLines = 6,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    OutlinedTextField(value = text1, onValueChange = { text1 = it }, label = { Text(tr(lang, "موضوع العرض التقديمي", "Presentation Topic")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(value = text2, onValueChange = { text2 = it }, label = { Text(tr(lang, "محتوى الشرائح (افصل بين الشرائح بسطر فارغ)", "Slides Outline (separate slides with blank line)")) }, minLines = 6, modifier = Modifier.fillMaxWidth())
                 }
 
                 ToolUiMode.GENERATOR_INVOICE -> {
@@ -697,20 +735,8 @@ fun ToolWorkspaceScreen(
                 }
 
                 ToolUiMode.RICH_EDITOR -> {
-                    OutlinedTextField(
-                        value = text1,
-                        onValueChange = { text1 = it },
-                        label = { Text(tr(lang, "اسم الملف", "Document File Name")) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = text2,
-                        onValueChange = { text2 = it },
-                        label = { Text(if (tool.id == ToolId.MARKDOWN_EDITOR) "Markdown" else tr(lang, "محتوى المستند", "Document Content")) },
-                        minLines = 8,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    OutlinedTextField(value = text1, onValueChange = { text1 = it }, label = { Text(tr(lang, "اسم الملف", "Document File Name")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(value = text2, onValueChange = { text2 = it }, label = { Text(if (tool.id == ToolId.MARKDOWN_EDITOR) "Markdown" else tr(lang, "محتوى المستند", "Document Content")) }, minLines = 8, modifier = Modifier.fillMaxWidth())
                 }
 
                 else -> {
@@ -794,6 +820,16 @@ private fun ToolSpecificOptions(
     boolParam: Boolean, onBoolParam: (Boolean) -> Unit
 ) {
     when (toolId) {
+        ToolId.TXT_TO_PDF, ToolId.HTML_TO_PDF, ToolId.MARKDOWN_TO_PDF -> {
+            OutlinedTextField(
+                value = text1,
+                onValueChange = onText1,
+                label = { Text(tr(lang, "أو الصق النص/الكود مباشرة هنا (اختياري)", "Or paste text/HTML/Markdown directly (optional)")) },
+                minLines = 4,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
         ToolId.ROTATE_PDF -> {
             Text(tr(lang, "زاوية التدوير", "Rotation Angle"), fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -864,8 +900,8 @@ private fun ToolSpecificOptions(
             OutlinedTextField(
                 value = text1,
                 onValueChange = onText1,
-                label = { Text(tr(lang, "نص العلامة المائية", "Watermark Text")) },
-                placeholder = { Text("CONFIDENTIAL") },
+                label = { Text(tr(lang, "نص العلامة المائية (عربي أو إنجليزي)", "Watermark Text (Arabic or English)")) },
+                placeholder = { Text(tr(lang, "سري للغاية / CONFIDENTIAL", "CONFIDENTIAL")) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true
             )
@@ -901,7 +937,7 @@ private fun ToolSpecificOptions(
             OutlinedTextField(
                 value = text1,
                 onValueChange = onText1,
-                label = { Text(tr(lang, "الكلمات الحساسة للطمس (مفصولة بفاصلة)", "Sensitive Words to Redact (comma-separated)")) },
+                label = { Text(tr(lang, "الكلمات الحساسة للطمس البصري (مفصولة بفاصلة)", "Sensitive Words to Visually Redact (comma-separated)")) },
                 minLines = 2,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -920,8 +956,8 @@ private fun ToolSpecificOptions(
             OutlinedTextField(
                 value = text1,
                 onValueChange = onText1,
-                label = { Text(tr(lang, "قيم الحقول (الاسم=القيمة في كل سطر)", "Form Values (Field=Value per line)")) },
-                minLines = 4,
+                label = { Text(tr(lang, "قيم الحقول (تُكتشف تلقائياً عند اختيار PDF أو اكتب: الحقل=القيمة)", "Form Fields (auto-detected on PDF select, or Field=Value per line)")) },
+                minLines = 5,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -939,17 +975,17 @@ private fun ToolSpecificOptions(
         }
 
         ToolId.PDF_TRANSLATION, ToolId.IMAGE_TRANSLATION, ToolId.TRANSLATE_SCANNED_PDF -> {
-            Text(tr(lang, "اللغة المستهدفة (قاموس أوفلاين + قاموس مخصص)", "Target Language (Offline Dictionary + Custom Glossary)"), fontWeight = FontWeight.SemiBold)
+            Text(tr(lang, "اللغة المستهدفة", "Target Language"), fontWeight = FontWeight.SemiBold)
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("AR" to "العربية", "EN" to "English", "ES" to "Español", "FR" to "Français", "DE" to "Deutsch").forEach { (code, name) ->
+                listOf("AR" to "العربية", "EN" to "English", "FR" to "Français", "ES" to "Español", "DE" to "Deutsch", "TR" to "Türkçe").forEach { (code, name) ->
                     FilterChip(selected = text1 == code || (text1.isEmpty() && code == "AR"), onClick = { onText1(code) }, label = { Text(name) })
                 }
             }
             OutlinedTextField(
                 value = text2,
                 onValueChange = onText2,
-                label = { Text(tr(lang, "قاموس مخصص اختياري (كلمة=ترجمة في كل سطر)", "Custom Offline Glossary (word=translation per line)")) },
-                minLines = 3,
+                label = { Text(tr(lang, "قاموس مخصص إضافي (اختياري: كلمة=ترجمة)", "Extra Custom Glossary (optional: word=translation)")) },
+                minLines = 2,
                 modifier = Modifier.fillMaxWidth()
             )
         }

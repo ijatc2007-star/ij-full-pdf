@@ -22,6 +22,28 @@ import kotlin.random.Random
 object ImageEnhanceEngine {
 
     fun decodeBitmapSafe(file: File, maxDim: Int = 2200): Bitmap {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                val source = android.graphics.ImageDecoder.createSource(file)
+                val decoded = android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.isMutableRequired = true
+                    val w = info.size.width
+                    val h = info.size.height
+                    if (w > maxDim || h > maxDim) {
+                        val ratio = min(maxDim.toFloat() / max(1, w), maxDim.toFloat() / max(1, h))
+                        decoder.setTargetSize(max(1, (w * ratio).toInt()), max(1, (h * ratio).toInt()))
+                    }
+                }
+                return if (decoded.config == Bitmap.Config.ARGB_8888 && decoded.isMutable) {
+                    decoded
+                } else {
+                    decoded.copy(Bitmap.Config.ARGB_8888, true).also { decoded.recycle() }
+                }
+            } catch (_: Exception) {
+                // Fall back to BitmapFactory below
+            }
+        }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
         var sample = 1
@@ -34,7 +56,8 @@ object ImageEnhanceEngine {
         }
         val bmp = BitmapFactory.decodeFile(file.absolutePath, opts)
             ?: throw IllegalArgumentException("Could not decode image: ${file.name}")
-        return if (bmp.config == Bitmap.Config.ARGB_8888) bmp else bmp.copy(Bitmap.Config.ARGB_8888, true)
+        return if (bmp.config == Bitmap.Config.ARGB_8888 && bmp.isMutable) bmp
+        else bmp.copy(Bitmap.Config.ARGB_8888, true).also { bmp.recycle() }
     }
 
     fun saveBitmap(bitmap: Bitmap, output: File, format: String, quality: Int = 92): File {

@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -32,6 +33,7 @@ import com.lightpdf.offline.ui.i18n.LocalAppLang
 import com.lightpdf.offline.ui.i18n.tr
 import com.lightpdf.offline.ui.screens.FilesScreen
 import com.lightpdf.offline.ui.screens.HomeScreen
+import com.lightpdf.offline.ui.screens.OfflineDictionaryScreen
 import com.lightpdf.offline.ui.screens.PdfReaderScreen
 import com.lightpdf.offline.ui.screens.ToolWorkspaceScreen
 import com.lightpdf.offline.ui.theme.LightPdfOfflineTheme
@@ -59,7 +61,7 @@ class MainActivity : ComponentActivity() {
                 LocalLayoutDirection provides layoutDir
             ) {
                 LightPdfOfflineTheme {
-                    var navTab by remember { mutableIntStateOf(if (incomingPdf != null) 1 else 0) }
+                    var navTab by remember { mutableIntStateOf(if (incomingPdf != null) 2 else 0) }
                     var activeTool by remember { mutableStateOf<ToolSpec?>(null) }
                     var previewPdfFile by remember { mutableStateOf(incomingPdf) }
 
@@ -96,12 +98,18 @@ class MainActivity : ComponentActivity() {
                                         NavigationBarItem(
                                             selected = navTab == 1,
                                             onClick = { navTab = 1 },
-                                            icon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Reader") },
-                                            label = { Text(tr(appLang, "قارئ PDF", "PDF Reader")) }
+                                            icon = { Icon(Icons.Rounded.Translate, contentDescription = "Dictionary") },
+                                            label = { Text(tr(appLang, "القاموس", "Dictionary")) }
                                         )
                                         NavigationBarItem(
                                             selected = navTab == 2,
                                             onClick = { navTab = 2 },
+                                            icon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Reader") },
+                                            label = { Text(tr(appLang, "قارئ PDF", "Reader")) }
+                                        )
+                                        NavigationBarItem(
+                                            selected = navTab == 3,
+                                            onClick = { navTab = 3 },
                                             icon = { Icon(Icons.Rounded.Folder, contentDescription = "My Files") },
                                             label = { Text(tr(appLang, "ملفاتي", "My Files")) }
                                         )
@@ -114,10 +122,11 @@ class MainActivity : ComponentActivity() {
                                             onSelectTool = { activeTool = it },
                                             onToggleLanguage = { toggleLanguage() }
                                         )
-                                        1 -> PdfReaderScreen(initialFile = previewPdfFile)
-                                        2 -> FilesScreen(onPreviewPdf = { file ->
+                                        1 -> OfflineDictionaryScreen()
+                                        2 -> PdfReaderScreen(initialFile = previewPdfFile)
+                                        3 -> FilesScreen(onPreviewPdf = { file ->
                                             previewPdfFile = file
-                                            navTab = 1
+                                            navTab = 2
                                         })
                                     }
                                 }
