@@ -98,6 +98,8 @@ fun InteractiveCanvasEditor(
         )
     }
 
+    val lang = com.lightpdf.offline.ui.i18n.LocalAppLang.current
+
     Column(modifier = Modifier.fillMaxWidth()) {
         if (pageCount > 1) {
             Row(
@@ -108,12 +110,12 @@ fun InteractiveCanvasEditor(
                 OutlinedButton(
                     onClick = { if (pageIndex > 0) onPageChange(pageIndex - 1) },
                     enabled = pageIndex > 0
-                ) { Text("Prev Page") }
-                Text("Page ${pageIndex + 1} / $pageCount", fontWeight = FontWeight.SemiBold)
+                ) { Text(com.lightpdf.offline.ui.i18n.tr(lang, "الصفحة السابقة", "Prev Page")) }
+                Text("${pageIndex + 1} / $pageCount", fontWeight = FontWeight.SemiBold)
                 OutlinedButton(
                     onClick = { if (pageIndex + 1 < pageCount) onPageChange(pageIndex + 1) },
                     enabled = pageIndex + 1 < pageCount
-                ) { Text("Next Page") }
+                ) { Text(com.lightpdf.offline.ui.i18n.tr(lang, "الصفحة التالية", "Next Page")) }
             }
             Spacer(modifier = Modifier.height(8.dp))
         }
@@ -124,23 +126,23 @@ fun InteractiveCanvasEditor(
                 FilterChip(
                     selected = mode == "MASK",
                     onClick = { mode = "MASK" },
-                    label = { Text("Removal Brush") }
+                    label = { Text(com.lightpdf.offline.ui.i18n.tr(lang, "فرشاة الإزالة", "Removal Brush")) }
                 )
             } else {
                 FilterChip(
                     selected = mode == "DRAW",
                     onClick = { mode = "DRAW" },
-                    label = { Text("Draw / Sign") }
+                    label = { Text(com.lightpdf.offline.ui.i18n.tr(lang, "رسم / توقيع", "Draw / Sign")) }
                 )
                 FilterChip(
                     selected = mode == "TEXT",
                     onClick = { mode = "TEXT" },
-                    label = { Text("Add Text") }
+                    label = { Text(com.lightpdf.offline.ui.i18n.tr(lang, "إضافة نص", "Add Text")) }
                 )
                 FilterChip(
                     selected = mode == "ERASER",
                     onClick = { mode = "ERASER" },
-                    label = { Text("White Eraser") }
+                    label = { Text(com.lightpdf.offline.ui.i18n.tr(lang, "ممحاة بيضاء", "White Eraser")) }
                 )
             }
         }
@@ -150,7 +152,7 @@ fun InteractiveCanvasEditor(
             OutlinedTextField(
                 value = textDraft,
                 onValueChange = { textDraft = it },
-                label = { Text("Text to place (tap anywhere on preview)") },
+                label = { Text(com.lightpdf.offline.ui.i18n.tr(lang, "النص المراد إضافته (انقر في أي مكان على المعاينة)", "Text to place (tap anywhere on preview)")) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true
             )

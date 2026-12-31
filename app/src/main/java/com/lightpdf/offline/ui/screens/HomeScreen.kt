@@ -3,6 +3,7 @@ package com.lightpdf.offline.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,7 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.OfflinePin
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
@@ -55,26 +56,32 @@ import com.lightpdf.offline.model.ToolCatalog
 import com.lightpdf.offline.model.ToolCategory
 import com.lightpdf.offline.model.ToolSpec
 import com.lightpdf.offline.ui.components.ToolCard
+import com.lightpdf.offline.ui.i18n.AppLang
+import com.lightpdf.offline.ui.i18n.LocalAppLang
+import com.lightpdf.offline.ui.i18n.ToolLocalization
+import com.lightpdf.offline.ui.i18n.tr
 import com.lightpdf.offline.ui.theme.BrandBlue
 import com.lightpdf.offline.ui.theme.BrandBlueDark
 import com.lightpdf.offline.ui.theme.BrandEmerald
 
-private enum class HomeTab(val label: String, val category: ToolCategory? = null) {
-    ALL("All Tools"),
-    POPULAR("Popular"),
-    AI_TOOLS("AI Tools", ToolCategory.AI_TOOLS),
-    IMAGE_TOOLS("Image Tools", ToolCategory.IMAGE_TOOLS),
-    AI_FILE_PROCESSING("AI File Processing", ToolCategory.AI_FILE_PROCESSING),
-    CONVERT("Convert", ToolCategory.CONVERT),
-    EDIT_FILES("Edit Files", ToolCategory.EDIT_FILES),
-    PDF_TOOLS("PDF Tools", ToolCategory.PDF_TOOLS)
+private enum class HomeTab(val labelAr: String, val labelEn: String, val category: ToolCategory? = null) {
+    ALL("جميع الأدوات", "All Tools"),
+    POPULAR("الأكثر استخداماً", "Popular"),
+    AI_TOOLS("أدوات الذكاء", "AI Tools", ToolCategory.AI_TOOLS),
+    IMAGE_TOOLS("أدوات الصور", "Image Tools", ToolCategory.IMAGE_TOOLS),
+    AI_FILE_PROCESSING("OCR والمعالجة", "AI File Processing", ToolCategory.AI_FILE_PROCESSING),
+    CONVERT("التحويل", "Convert", ToolCategory.CONVERT),
+    EDIT_FILES("تحرير الملفات", "Edit Files", ToolCategory.EDIT_FILES),
+    PDF_TOOLS("أدوات PDF", "PDF Tools", ToolCategory.PDF_TOOLS)
 }
 
 @Composable
 fun HomeScreen(
-    onSelectTool: (ToolSpec) -> Unit
+    onSelectTool: (ToolSpec) -> Unit,
+    onToggleLanguage: () -> Unit
 ) {
     val context = LocalContext.current
+    val lang = LocalAppLang.current
     var searchQuery by remember { mutableStateOf("") }
     var activeTab by remember { mutableStateOf(HomeTab.ALL) }
     var showAboutDialog by remember { mutableStateOf(false) }
@@ -86,34 +93,27 @@ fun HomeScreen(
             else -> ToolCatalog.byCategory(activeTab.category!!)
         }
         if (searchQuery.isBlank()) base
-        else {
-            val q = searchQuery.trim().lowercase()
-            base.filter {
-                it.name.lowercase().contains(q) ||
-                    it.description.lowercase().contains(q) ||
-                    it.subCategory.lowercase().contains(q) ||
-                    it.category.title.lowercase().contains(q)
-            }
-        }
+        else base.filter { ToolLocalization.matchesSearch(it, searchQuery) }
     }
 
-    val grouped = remember(filteredTools) {
-        filteredTools.groupBy { "${it.category.title} • ${it.subCategory}" }
+    val grouped = remember(filteredTools, lang) {
+        filteredTools.groupBy {
+            "${ToolLocalization.categoryTitle(it.category, lang)} • ${ToolLocalization.subCategoryTitle(it.subCategory, lang)}"
+        }
     }
 
     if (showAboutDialog) {
         AlertDialog(
             onDismissRequest = { showAboutDialog = false },
-            title = {
-                Text(
-                    text = "IJ FULL PDF",
-                    fontWeight = FontWeight.ExtraBold
-                )
-            },
+            title = { Text("IJ FULL PDF v1.1.0", fontWeight = FontWeight.ExtraBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "برنامج شامل يضم جميع أدوات PDF والصور والتحويل والـ OCR والذكاء الاصطناعي (107 أداة) — مجاني بالكامل ويعمل 100% بدون إنترنت.",
+                        text = tr(
+                            lang,
+                            "برنامج شامل يضم جميع أدوات PDF والصور والتحويل والـ OCR العربي والإنجليزي أوفلاين (107 أداة) — مجاني بالكامل ويعمل 100% بدون إنترنت.",
+                            "Comprehensive 100% free & offline suite with all 107 PDF, Image, Conversion, Arabic+English Tesseract 5 OCR, and On-Device AI tools."
+                        ),
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Card(
@@ -127,12 +127,12 @@ fun HomeScreen(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "برمجة: إبراهيم محمد جابر",
+                                text = tr(lang, "برمجة: إبراهيم محمد جابر", "Developer: Ibrahim Mohammed Jaber"),
                                 fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.titleSmall
                             )
                             Text(
-                                text = "موبايل: 779794004",
+                                text = tr(lang, "موبايل: 779794004", "Mobile: 779794004"),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = BrandBlue,
                                 fontWeight = FontWeight.SemiBold
@@ -144,19 +144,18 @@ fun HomeScreen(
             confirmButton = {
                 Button(onClick = {
                     try {
-                        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:779794004"))
-                        context.startActivity(intent)
+                        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:779794004")))
                     } catch (_: Exception) {
                     }
                 }) {
                     Icon(Icons.Rounded.Phone, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("اتصال 779794004")
+                    Text(tr(lang, "اتصال 779794004", "Call 779794004"))
                 }
             },
             dismissButton = {
                 OutlinedButton(onClick = { showAboutDialog = false }) {
-                    Text("إغلاق")
+                    Text(tr(lang, "إغلاق", "Close"))
                 }
             }
         )
@@ -173,11 +172,7 @@ fun HomeScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(BrandBlue, BrandBlueDark)
-                        )
-                    )
+                    .background(Brush.linearGradient(colors = listOf(BrandBlue, BrandBlueDark)))
                     .padding(horizontal = 16.dp, vertical = 18.dp)
             ) {
                 Column {
@@ -194,44 +189,54 @@ fun HomeScreen(
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
-                                text = "All ${ToolCatalog.allTools.size} Tools • 100% Free & Offline",
-                                color = Color.White.copy(alpha = 0.88f),
-                                fontSize = 12.5.sp
+                                text = tr(
+                                    lang,
+                                    "107 أداة • عربي + إنجليزي OCR • مجاني وأوفلاين",
+                                    "107 Tools • Arabic+English OCR • Free & Offline"
+                                ),
+                                color = Color.White.copy(alpha = 0.90f),
+                                fontSize = 12.sp
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "برمجة: إبراهيم محمد جابر • موبايل: 779794004",
+                                text = tr(
+                                    lang,
+                                    "برمجة: إبراهيم محمد جابر • موبايل: 779794004",
+                                    "By Ibrahim Mohammed Jaber • Mobile: 779794004"
+                                ),
                                 color = Color(0xFFDBEAFE),
-                                fontSize = 11.5.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium
                             )
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            // One-tap Bilingual Toggle (العربية <-> EN)
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(20.dp))
                                     .background(BrandEmerald)
-                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                                    .clickable { onToggleLanguage() }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.OfflinePin,
-                                    contentDescription = "Offline",
+                                    imageVector = Icons.Rounded.Language,
+                                    contentDescription = "Language",
                                     tint = Color.White,
-                                    modifier = Modifier.height(15.dp)
+                                    modifier = Modifier.height(16.dp)
                                 )
-                                Spacer(modifier = Modifier.width(3.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "FREE",
+                                    text = if (lang == AppLang.AR) "EN" else "عربي",
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 10.5.sp
+                                    fontSize = 11.5.sp
                                 )
                             }
                             IconButton(onClick = { showAboutDialog = true }) {
                                 Icon(
                                     imageVector = Icons.Rounded.Info,
-                                    contentDescription = "حول البرنامج",
+                                    contentDescription = tr(lang, "حول البرنامج", "About"),
                                     tint = Color.White
                                 )
                             }
@@ -243,7 +248,15 @@ fun HomeScreen(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search all 107 tools (e.g. Merge, OCR, Word, W-9...)") },
+                        placeholder = {
+                            Text(
+                                tr(
+                                    lang,
+                                    "ابحث في جميع الـ 107 أداة (دمج، OCR، وورد، توقيع...)",
+                                    "Search all 107 tools (Merge, OCR, Arabic, Word, W-9...)"
+                                )
+                            )
+                        },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = "Search") },
                         trailingIcon = {
                             if (searchQuery.isNotEmpty()) {
@@ -281,10 +294,11 @@ fun HomeScreen(
                         HomeTab.POPULAR -> ToolCatalog.popularTools().size
                         else -> ToolCatalog.byCategory(tab.category!!).size
                     }
+                    val tabLabel = if (lang == AppLang.AR) tab.labelAr else tab.labelEn
                     FilterChip(
                         selected = activeTab == tab,
                         onClick = { activeTab = tab },
-                        label = { Text("${tab.label} ($count)") },
+                        label = { Text("$tabLabel ($count)") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = BrandBlue,
                             selectedLabelColor = Color.White
@@ -303,7 +317,7 @@ fun HomeScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "No tools matched \"$searchQuery\".",
+                        text = tr(lang, "لا توجد أدوات مطابقة لـ \"$searchQuery\".", "No tools matched \"$searchQuery\"."),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -366,14 +380,18 @@ fun HomeScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "IJ FULL PDF • مجاني بالكامل وبدون إنترنت",
+                        text = tr(lang, "IJ FULL PDF • مجاني بالكامل وبدون إنترنت", "IJ FULL PDF • 100% Free & Offline"),
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.titleSmall,
                         color = BrandBlue
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "برمجة: إبراهيم محمد جابر  •  موبايل: 779794004",
+                        text = tr(
+                            lang,
+                            "برمجة: إبراهيم محمد جابر  •  موبايل: 779794004",
+                            "Programming: Ibrahim Mohammed Jaber  •  Mobile: 779794004"
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

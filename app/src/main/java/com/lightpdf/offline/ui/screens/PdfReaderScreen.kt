@@ -20,7 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -60,6 +60,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lightpdf.offline.engine.FileStorageHelper
 import com.lightpdf.offline.engine.PdfCoreEngine
+import com.lightpdf.offline.ui.i18n.LocalAppLang
+import com.lightpdf.offline.ui.i18n.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -72,6 +74,7 @@ fun PdfReaderScreen(
     onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val lang = LocalAppLang.current
     val scope = rememberCoroutineScope()
     var currentFile by remember(initialFile) { mutableStateOf(initialFile) }
     var pageCount by remember { mutableIntStateOf(0) }
@@ -114,7 +117,7 @@ fun PdfReaderScreen(
             pageCount = cnt
             pageBitmap = bmp
         } catch (e: Exception) {
-            errorMsg = e.message ?: "Unable to render PDF"
+            errorMsg = e.message ?: tr(lang, "تعذر عرض ملف PDF", "Unable to render PDF")
         } finally {
             isLoading = false
         }
@@ -129,7 +132,7 @@ fun PdfReaderScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = currentFile?.name ?: "Offline PDF Reader",
+                        text = currentFile?.name ?: tr(lang, "قارئ PDF أوفلاين", "Offline PDF Reader"),
                         maxLines = 1,
                         fontWeight = FontWeight.Bold
                     )
@@ -137,7 +140,7 @@ fun PdfReaderScreen(
                 navigationIcon = {
                     if (onBack != null) {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.Rounded.ArrowBack, contentDescription = "Back")
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                         }
                     }
                 },
@@ -162,25 +165,28 @@ fun PdfReaderScreen(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = "Built-in Offline PDF Reader",
+                            text = tr(lang, "قارئ PDF مدمج يعمل بدون إنترنت", "Built-in Offline PDF Reader"),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Open any PDF from your device to read, zoom & search offline.",
+                            text = tr(
+                                lang,
+                                "افتح أي ملف PDF من جهازك للقراءة والتكبير والبحث النصي أوفلاين.",
+                                "Open any PDF from your device to read, zoom & search offline."
+                            ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         Button(onClick = { picker.launch(arrayOf("application/pdf")) }) {
                             Icon(Icons.Rounded.FolderOpen, contentDescription = null)
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Open PDF File")
+                            Text(tr(lang, "فتح ملف PDF", "Open PDF File"))
                         }
                     }
                 }
             } else {
-                // Search Bar
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -189,7 +195,7 @@ fun PdfReaderScreen(
                     OutlinedTextField(
                         value = searchTerm,
                         onValueChange = { searchTerm = it },
-                        placeholder = { Text("Search text in PDF...") },
+                        placeholder = { Text(tr(lang, "ابحث داخل ملف PDF...", "Search text in PDF...")) },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
@@ -217,10 +223,10 @@ fun PdfReaderScreen(
                             .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text("Matches:", modifier = Modifier.align(Alignment.CenterVertically))
+                        Text(tr(lang, "النتائج:", "Matches:"), modifier = Modifier.align(Alignment.CenterVertically))
                         searchHits.forEach { hit ->
                             OutlinedButton(onClick = { pageIndex = hit }) {
-                                Text("P.${hit + 1}")
+                                Text(tr(lang, "ص.${hit + 1}", "P.${hit + 1}"))
                             }
                         }
                     }
@@ -228,7 +234,6 @@ fun PdfReaderScreen(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Page Display
                 Card(
                     modifier = Modifier
                         .weight(1f)
@@ -264,7 +269,6 @@ fun PdfReaderScreen(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Controls Bar
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

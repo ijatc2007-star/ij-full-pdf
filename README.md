@@ -5,9 +5,14 @@
 
 A comprehensive, 100% free, 100% offline Android application implementing all **107 PDF, OCR, Image, Conversion, Editing, and On-Device AI tools** with zero subscriptions, zero ads, and zero cloud uploads.
 
-## Download APK (Direct Link)
-- **Direct APK Download:** [IJ_FULL_PDF.apk](https://github.com/ijatc2007-star/ij-full-pdf/raw/main/releases/IJ_FULL_PDF.apk) (`61 MB`, Signed APK v2, Android 8.0+)
-- **Release Page:** [v1.0.0](https://github.com/ijatc2007-star/ij-full-pdf/releases/tag/v1.0.0)
+## Download APK (Direct Link — v1.1.0)
+- **Direct APK Download:** [IJ_FULL_PDF.apk](https://github.com/ijatc2007-star/ij-full-pdf/raw/main/releases/IJ_FULL_PDF.apk) (`50 MB`, Signed APK v2, **Zero Internet Permission**, Android 8.0+)
+- **Latest Release:** [v1.1.0 — Full Arabic OCR + Bilingual Arabic/English](https://github.com/ijatc2007-star/ij-full-pdf/releases/tag/v1.1.0)
+
+## What's New in v1.1.0
+- **Full Offline Arabic + English OCR (Tesseract 5):** Bundled `ara.traineddata` + `eng.traineddata` models with language selector (`العربية + الإنجليزية`, `العربية فقط`, `English Only`), Arabic Unicode searchable PDF text layer (`DejaVuSans.ttf`), RTL Arabic table extraction to Excel, and Arabic financial/invoice OCR.
+- **Full Bilingual Arabic & English App (`العربية` ↔ `EN`):** Instant one-tap language switch in the header with automatic RTL/LTR layout and full Arabic + English translation & dual-language search across all **107 tools**.
+- **100% Air-Gapped Offline:** Zero `INTERNET` permission in the final APK.
 
 ## Features (All 107 Tools Offline)
 - **AI Tools (13):** IJ FULL PDF AI Agent, AI PDF Generator, AI Presentation Maker (PPTX + PDF), AI Invoice Generator, ChatPDF (local BM25 Q&A with page citations), AI Create Mindmaps, AI Summarizer, AI Analysis, ChatYouTube (offline transcript/SRT/VTT Q&A), PDF Form Filler, and Offline Dictionary/Glossary Translation (PDF, Image, Scanned PDF).

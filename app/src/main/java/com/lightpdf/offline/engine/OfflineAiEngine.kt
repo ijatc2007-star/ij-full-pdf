@@ -14,7 +14,10 @@ object OfflineAiEngine {
         "had", "not", "but", "you", "your", "can", "will", "into", "about", "more", "also", "been",
         "their", "they", "them", "these", "those", "which", "when", "where", "what", "who", "how",
         "its", "our", "out", "all", "any", "may", "one", "two", "use", "used", "using", "such",
-        "than", "then", "there", "here", "over", "under", "between", "after", "before", "into"
+        "than", "then", "there", "here", "over", "under", "between", "after", "before", "into",
+        "في", "من", "على", "إلى", "الى", "عن", "مع", "هذا", "هذه", "التي", "الذي", "كان", "كانت",
+        "أن", "إن", "ان", "ما", "لا", "أو", "او", "ثم", "كما", "بين", "عند", "كل", "قد", "لم", "لن",
+        "هو", "هي", "هم", "نحن", "أنت", "انت", "ذلك", "تلك", "حيث", "بعد", "قبل", "خلال", "ضد"
     )
 
     private fun tokenize(text: String): List<String> =

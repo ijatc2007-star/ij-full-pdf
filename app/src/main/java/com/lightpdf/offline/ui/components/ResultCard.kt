@@ -14,11 +14,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Error
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
@@ -33,7 +33,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -43,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lightpdf.offline.engine.FileStorageHelper
 import com.lightpdf.offline.model.ToolExecutionResult
+import com.lightpdf.offline.ui.i18n.LocalAppLang
+import com.lightpdf.offline.ui.i18n.tr
 import com.lightpdf.offline.ui.theme.BrandCoral
 import com.lightpdf.offline.ui.theme.BrandEmerald
 import java.io.File
@@ -54,6 +55,7 @@ fun ResultCard(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val lang = LocalAppLang.current
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -107,34 +109,34 @@ fun ResultCard(
                                     Button(onClick = { onPreviewPdf(file) }) {
                                         Icon(Icons.Rounded.PictureAsPdf, contentDescription = null)
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("View")
+                                        Text(tr(lang, "عرض", "View"))
                                     }
                                 }
                                 OutlinedButton(onClick = {
                                     try {
                                         val savedPath = FileStorageHelper.saveToDownloads(context, file)
-                                        Toast.makeText(context, "Saved to $savedPath", Toast.LENGTH_LONG).show()
+                                        Toast.makeText(context, tr(lang, "تم الحفظ في $savedPath", "Saved to $savedPath"), Toast.LENGTH_LONG).show()
                                     } catch (e: Exception) {
-                                        Toast.makeText(context, "Save failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, e.message, Toast.LENGTH_SHORT).show()
                                     }
                                 }) {
                                     Icon(Icons.Rounded.Download, contentDescription = null)
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Save")
+                                    Text(tr(lang, "حفظ", "Save"))
                                 }
                                 OutlinedButton(onClick = {
                                     try { FileStorageHelper.shareFile(context, file) } catch (_: Exception) {}
                                 }) {
                                     Icon(Icons.Rounded.Share, contentDescription = null)
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Share")
+                                    Text(tr(lang, "مشاركة", "Share"))
                                 }
                                 OutlinedButton(onClick = {
                                     try { FileStorageHelper.openFileExternally(context, file) } catch (_: Exception) {}
                                 }) {
-                                    Icon(Icons.Rounded.OpenInNew, contentDescription = null)
+                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null)
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Open")
+                                    Text(tr(lang, "فتح", "Open"))
                                 }
                             }
                         }
@@ -149,7 +151,11 @@ fun ResultCard(
 
             if (result.tableRows.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(12.dp))
-                Text("Extracted Table Preview", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = tr(lang, "معاينة الجدول المستخرج", "Extracted Table Preview"),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleSmall
+                )
                 Spacer(modifier = Modifier.height(6.dp))
                 Column(
                     modifier = Modifier
@@ -184,21 +190,25 @@ fun ResultCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Output Text", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = tr(lang, "النص المستخرج", "Output Text"),
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleSmall
+                    )
                     OutlinedButton(onClick = {
                         clipboard.setText(AnnotatedString(result.textOutput))
-                        Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, tr(lang, "تم النسخ إلى الحافظة", "Copied to clipboard"), Toast.LENGTH_SHORT).show()
                     }) {
                         Icon(Icons.Rounded.ContentCopy, contentDescription = null)
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Copy")
+                        Text(tr(lang, "نسخ", "Copy"))
                     }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = result.textOutput.take(8000),
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Default,
+                    fontSize = 13.sp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))

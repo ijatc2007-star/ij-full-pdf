@@ -12,8 +12,8 @@ android {
         applicationId = "com.lightpdf.offline"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -81,12 +81,11 @@ dependencies {
     // Offline PDF processing (Apache PDFBox Android port)
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
 
-    // Bundled Offline On-Device OCR (Google ML Kit Text Recognition - model embedded in APK)
-    implementation("com.google.mlkit:text-recognition:16.0.1")
+    // 100% Offline Tesseract 5 OCR with bundled Arabic (ara) + English (eng) models & zero network permissions
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.8.0")
 
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
 
     testImplementation("junit:junit:4.13.2")
 }

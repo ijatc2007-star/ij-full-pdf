@@ -39,7 +39,9 @@ object ToolDispatcher {
         overlay: CanvasOverlayData?
     ): ToolExecutionResult {
         fun firstFile(): File = inputs.firstOrNull()
-            ?: throw IllegalArgumentException("Please select an input file first.")
+            ?: throw IllegalArgumentException("Please select an input file first / الرجاء اختيار ملف أولاً.")
+
+        val ocrLang = OcrLanguage.fromCode(params.textParam4)
 
         return when (toolId) {
             // =================================================================
@@ -69,7 +71,7 @@ object ToolDispatcher {
             }
 
             ToolId.AI_INVOICE_GENERATOR -> {
-                val out = FileStorageHelper.createOutputFile(context, "invoice_${params.textParam3.ifBlank { "001" }}", "pdf")
+                val out = FileStorageHelper.createOutputFile(context, "invoice_${params.mapParams["invoiceNo"].orEmpty().ifBlank { "001" }}", "pdf")
                 OfflineAiEngine.generateInvoicePdf(
                     company = params.mapParams["company"].orEmpty(),
                     client = params.mapParams["client"].orEmpty(),
@@ -85,7 +87,9 @@ object ToolDispatcher {
 
             ToolId.CHAT_PDF -> {
                 val pages = if (inputs.isNotEmpty()) {
-                    PdfCoreEngine.extractTextPerPage(firstFile())
+                    val extracted = PdfCoreEngine.extractTextPerPage(firstFile())
+                    if (extracted.all { it.isBlank() }) listOf(OcrEngine.ocrFile(context, firstFile(), ocrLang))
+                    else extracted
                 } else {
                     listOf(params.textParam2)
                 }
@@ -96,8 +100,9 @@ object ToolDispatcher {
             ToolId.AI_CREATE_MINDMAPS -> {
                 val (title, text) = if (inputs.isNotEmpty()) {
                     val f = firstFile()
-                    val t = if (f.extension.equals("pdf", true)) PdfCoreEngine.extractAllText(f)
-                    else f.readText(StandardCharsets.UTF_8)
+                    val t = if (f.extension.equals("pdf", true)) {
+                        PdfCoreEngine.extractAllText(f).ifBlank { OcrEngine.ocrFile(context, f, ocrLang) }
+                    } else f.readText(StandardCharsets.UTF_8)
                     f.nameWithoutExtension to t
                 } else {
                     params.textParam1.ifBlank { "Mind Map" } to params.textParam2
@@ -115,7 +120,7 @@ object ToolDispatcher {
 
             ToolId.AI_SUMMARIZER -> {
                 val f = firstFile()
-                val text = PdfCoreEngine.extractAllText(f).ifBlank { OcrEngine.ocrFile(f) }
+                val text = PdfCoreEngine.extractAllText(f).ifBlank { OcrEngine.ocrFile(context, f, ocrLang) }
                 val count = params.intParam.takeIf { it > 0 } ?: 5
                 val summary = OfflineAiEngine.summarizeText(text, maxSentences = count)
                 val out = FileStorageHelper.createOutputFile(context, "summary_${f.nameWithoutExtension}", "txt")
@@ -125,7 +130,9 @@ object ToolDispatcher {
 
             ToolId.AI_ANALYSIS -> {
                 val f = firstFile()
-                val pages = PdfCoreEngine.extractTextPerPage(f)
+                val pages = PdfCoreEngine.extractTextPerPage(f).let { list ->
+                    if (list.all { it.isBlank() }) listOf(OcrEngine.ocrFile(context, f, ocrLang)) else list
+                }
                 val report = OfflineAiEngine.analyzeDocument(pages)
                 val out = FileStorageHelper.createOutputFile(context, "analysis_${f.nameWithoutExtension}", "pdf")
                 PdfCoreEngine.createPdfFromText(report, out, title = "Analysis: ${f.nameWithoutExtension}")
@@ -159,31 +166,31 @@ object ToolDispatcher {
             ToolId.PDF_TRANSLATION -> {
                 val f = firstFile()
                 val lang = params.textParam1.ifBlank { "AR" }
-                val raw = PdfCoreEngine.extractAllText(f).ifBlank { OcrEngine.ocrFile(f) }
+                val raw = PdfCoreEngine.extractAllText(f).ifBlank { OcrEngine.ocrFile(context, f, ocrLang) }
                 val translated = OfflineAiEngine.translateOffline(raw, lang, params.textParam2)
                 val out = FileStorageHelper.createOutputFile(context, "translated_${lang}_${f.nameWithoutExtension}", "pdf")
                 PdfCoreEngine.createPdfFromText(translated, out, title = "Offline Translation ($lang)")
-                ToolExecutionResult(true, "Translated offline using built-in + custom glossary ($lang).", listOf(out), textOutput = translated)
+                ToolExecutionResult(true, "Translated offline ($lang).", listOf(out), textOutput = translated)
             }
 
             ToolId.IMAGE_TRANSLATION -> {
                 val f = firstFile()
                 val lang = params.textParam1.ifBlank { "AR" }
-                val ocrText = OcrEngine.ocrFile(f)
+                val ocrText = OcrEngine.ocrFile(context, f, ocrLang)
                 val translated = OfflineAiEngine.translateOffline(ocrText, lang, params.textParam2)
                 val out = FileStorageHelper.createOutputFile(context, "img_translated_$lang", "txt")
                 out.writeText(translated, StandardCharsets.UTF_8)
-                ToolExecutionResult(true, "OCR + offline dictionary translation ($lang) complete.", listOf(out), textOutput = translated)
+                ToolExecutionResult(true, "Arabic/English OCR + offline translation ($lang) complete.", listOf(out), textOutput = translated)
             }
 
             ToolId.TRANSLATE_SCANNED_PDF -> {
                 val f = firstFile()
                 val lang = params.textParam1.ifBlank { "AR" }
-                val ocrText = OcrEngine.ocrFile(f)
+                val ocrText = OcrEngine.ocrFile(context, f, ocrLang)
                 val translated = OfflineAiEngine.translateOffline(ocrText, lang, params.textParam2)
                 val out = FileStorageHelper.createOutputFile(context, "scanned_translated_$lang", "pdf")
                 PdfCoreEngine.createPdfFromText(translated, out, title = "Scanned PDF Translation ($lang)")
-                ToolExecutionResult(true, "OCR + offline translation ($lang) complete.", listOf(out), textOutput = translated)
+                ToolExecutionResult(true, "Arabic/English OCR + offline translation ($lang) complete.", listOf(out), textOutput = translated)
             }
 
             // =================================================================
@@ -244,46 +251,51 @@ object ToolDispatcher {
             }
 
             // =================================================================
-            // 3. AI FILE PROCESSING (18)
+            // 3. AI FILE PROCESSING (18) — FULL ARABIC + ENGLISH OFFLINE OCR
             // =================================================================
             ToolId.OCR,
             ToolId.IMAGE_TO_TEXT,
             ToolId.SCREENSHOT_TO_TEXT -> {
                 val f = firstFile()
-                val text = OcrEngine.ocrFile(f, enhanceHandwriting = false)
+                val text = OcrEngine.ocrFile(context, f, language = ocrLang, enhanceHandwriting = false)
                 val out = FileStorageHelper.createOutputFile(context, "ocr_${f.nameWithoutExtension}", "txt")
                 out.writeText(text, StandardCharsets.UTF_8)
-                ToolExecutionResult(true, "Extracted ${text.length} characters via offline ML Kit OCR.", listOf(out), textOutput = text)
+                ToolExecutionResult(
+                    true,
+                    "Extracted ${text.length} chars via offline Tesseract 5 OCR (${ocrLang.tessCode}).",
+                    listOf(out),
+                    textOutput = text
+                )
             }
 
             ToolId.HANDWRITING_TO_TEXT,
             ToolId.CURSIVE_TO_TEXT -> {
                 val f = firstFile()
-                val text = OcrEngine.ocrFile(f, enhanceHandwriting = true)
+                val text = OcrEngine.ocrFile(context, f, language = ocrLang, enhanceHandwriting = true)
                 val out = FileStorageHelper.createOutputFile(context, "handwriting_ocr", "txt")
                 out.writeText(text, StandardCharsets.UTF_8)
-                ToolExecutionResult(true, "Enhanced & transcribed handwriting offline.", listOf(out), textOutput = text)
+                ToolExecutionResult(true, "Enhanced & transcribed handwriting offline (${ocrLang.tessCode}).", listOf(out), textOutput = text)
             }
 
             ToolId.JPG_TO_WORD -> {
                 val f = firstFile()
-                val text = OcrEngine.ocrFile(f)
+                val text = OcrEngine.ocrFile(context, f, language = ocrLang)
                 val out = FileStorageHelper.createOutputFile(context, "ocr_word_${f.nameWithoutExtension}", "docx")
                 ConversionEngine.writeDocx(text.lines().filter { it.isNotBlank() }.ifEmpty { listOf("(No text detected)") }, out)
-                ToolExecutionResult(true, "Converted image to Word (.docx) via offline OCR.", listOf(out), textOutput = text)
+                ToolExecutionResult(true, "Converted image to Word (.docx) via offline OCR (${ocrLang.tessCode}).", listOf(out), textOutput = text)
             }
 
             ToolId.IMAGE_TO_EXCEL -> {
                 val f = firstFile()
-                val rows = OcrEngine.imageToTableRows(f)
+                val rows = OcrEngine.imageToTableRows(context, f, language = ocrLang)
                 val out = FileStorageHelper.createOutputFile(context, "img_table_${f.nameWithoutExtension}", "xlsx")
                 ConversionEngine.writeXlsx(rows, out, sheetName = "Image_Table")
-                ToolExecutionResult(true, "Extracted ${rows.size} table rows to Excel (.xlsx).", listOf(out), tableRows = rows)
+                ToolExecutionResult(true, "Extracted ${rows.size} table rows to Excel (.xlsx) (${ocrLang.tessCode}).", listOf(out), tableRows = rows)
             }
 
             ToolId.MATH_TO_LATEX -> {
                 val f = firstFile()
-                val raw = OcrEngine.ocrFile(f, enhanceHandwriting = true)
+                val raw = OcrEngine.ocrFile(context, f, language = OcrLanguage.ENGLISH, enhanceHandwriting = true)
                 val latex = OcrEngine.convertMathTextToLatex(raw)
                 val out = FileStorageHelper.createOutputFile(context, "math_latex", "tex")
                 out.writeText(latex, StandardCharsets.UTF_8)
@@ -297,9 +309,9 @@ object ToolDispatcher {
             ToolId.PURCHASE_ORDER_OCR -> {
                 val f = firstFile()
                 val rawText = if (f.extension.equals("pdf", true)) {
-                    PdfCoreEngine.extractAllText(f).ifBlank { OcrEngine.ocrFile(f) }
+                    PdfCoreEngine.extractAllText(f).ifBlank { OcrEngine.ocrFile(context, f, language = ocrLang) }
                 } else {
-                    OcrEngine.ocrFile(f)
+                    OcrEngine.ocrFile(context, f, language = ocrLang)
                 }
                 val mode = when (toolId) {
                     ToolId.BANK_STATEMENT_TO_EXCEL -> "BANK"
@@ -597,7 +609,7 @@ object ToolDispatcher {
                 val edited = if (params.textParam1.isNotBlank()) {
                     params.textParam1
                 } else {
-                    OcrEngine.ocrFile(f)
+                    OcrEngine.ocrFile(context, f, language = ocrLang)
                 }
                 val out = FileStorageHelper.createOutputFile(context, "edited_scan_${f.nameWithoutExtension}", "pdf")
                 PdfCoreEngine.createPdfFromText(edited, out, title = f.nameWithoutExtension)
@@ -790,8 +802,12 @@ object ToolDispatcher {
             ToolId.MAKE_PDF_SEARCHABLE -> {
                 val f = firstFile()
                 val out = FileStorageHelper.createOutputFile(context, "searchable_${f.nameWithoutExtension}", "pdf")
-                val (_, words) = OcrEngine.makePdfSearchable(f, out)
-                ToolExecutionResult(true, "Embedded invisible searchable OCR text layer ($words words).", listOf(out))
+                val (_, words) = OcrEngine.makePdfSearchable(context, f, out, language = ocrLang)
+                ToolExecutionResult(
+                    true,
+                    "Embedded invisible searchable Arabic/English OCR text layer ($words words, ${ocrLang.tessCode}).",
+                    listOf(out)
+                )
             }
 
             ToolId.TEXT_TO_OUTLINES -> {
@@ -854,7 +870,7 @@ object ToolDispatcher {
     }
 
     /**
-     * Offline Natural-Language AI Agent: parses user instructions & chains real offline operations.
+     * Bilingual (Arabic + English) Offline AI Agent pipeline.
      */
     private suspend fun runAiAgentPipeline(
         context: Context,
@@ -862,83 +878,83 @@ object ToolDispatcher {
         instruction: String
     ): ToolExecutionResult {
         val cmd = instruction.lowercase(Locale.US)
-        require(cmd.isNotBlank()) { "Tell the offline AI Agent what to do (e.g. 'compress and watermark CONFIDENTIAL', 'convert to word', 'merge', 'summarize')." }
+        require(cmd.isNotBlank()) { "Write a task in English or Arabic (e.g. 'compress and watermark CONFIDENTIAL' or 'دمج وضغط' or 'استخراج النص عربي')." }
 
         val logs = mutableListOf<String>()
         var currentFiles = inputs
 
-        if (cmd.contains("merge") && currentFiles.size >= 2) {
+        if ((cmd.contains("merge") || cmd.contains("دمج")) && currentFiles.size >= 2) {
             val res = dispatchInternal(context, ToolId.MERGE_PDF, currentFiles, ToolParams(), null)
-            logs.add("✓ Merged ${currentFiles.size} PDFs")
+            logs.add("✓ Merge / دمج")
             currentFiles = res.outputFiles
         }
-        if (cmd.contains("shadow") && currentFiles.isNotEmpty()) {
+        if ((cmd.contains("shadow") || cmd.contains("ظل")) && currentFiles.isNotEmpty()) {
             val res = dispatchInternal(context, ToolId.PDF_SHADOW_REMOVER, currentFiles, ToolParams(), null)
-            logs.add("✓ Removed scan shadows")
+            logs.add("✓ Remove Shadow / إزالة الظل")
             currentFiles = res.outputFiles
         }
-        if ((cmd.contains("enhance") || cmd.contains("clean")) && currentFiles.isNotEmpty()) {
+        if ((cmd.contains("enhance") || cmd.contains("clean") || cmd.contains("تحسين") || cmd.contains("تنظيف")) && currentFiles.isNotEmpty()) {
             val res = dispatchInternal(context, ToolId.ENHANCE_SCANNED_PDF, currentFiles, ToolParams(), null)
-            logs.add("✓ Enhanced scanned clarity")
+            logs.add("✓ Enhance / تحسين")
             currentFiles = res.outputFiles
         }
-        if (cmd.contains("rotate") && currentFiles.isNotEmpty()) {
+        if ((cmd.contains("rotate") || cmd.contains("تدوير")) && currentFiles.isNotEmpty()) {
             val deg = when {
                 cmd.contains("180") -> 180
                 cmd.contains("270") -> 270
                 else -> 90
             }
             val res = dispatchInternal(context, ToolId.ROTATE_PDF, currentFiles, ToolParams(intParam = deg), null)
-            logs.add("✓ Rotated by ${deg}°")
+            logs.add("✓ Rotate ${deg}°")
             currentFiles = res.outputFiles
         }
-        if (cmd.contains("compress") && currentFiles.isNotEmpty()) {
+        if ((cmd.contains("compress") || cmd.contains("ضغط")) && currentFiles.isNotEmpty()) {
             val res = dispatchInternal(context, ToolId.COMPRESS_PDF, currentFiles, ToolParams(intParam = 50), null)
-            logs.add("✓ Compressed PDF")
+            logs.add("✓ Compress / ضغط")
             currentFiles = res.outputFiles
         }
-        if (cmd.contains("watermark") && !cmd.contains("remove") && currentFiles.isNotEmpty()) {
+        if ((cmd.contains("watermark") || cmd.contains("علامة مائية")) && !cmd.contains("remove") && !cmd.contains("إزالة") && currentFiles.isNotEmpty()) {
             val wm = Regex("watermark\\s+([A-Za-z0-9 _-]{2,24})", RegexOption.IGNORE_CASE).find(instruction)?.groupValues?.get(1)?.trim()
                 ?: "CONFIDENTIAL"
             val res = dispatchInternal(context, ToolId.WATERMARK_PDF, currentFiles, ToolParams(textParam1 = wm, floatParam = 0.25f), null)
-            logs.add("✓ Added watermark '$wm'")
+            logs.add("✓ Watermark '$wm'")
             currentFiles = res.outputFiles
         }
-        if (cmd.contains("remove watermark") && currentFiles.isNotEmpty()) {
+        if ((cmd.contains("remove watermark") || cmd.contains("إزالة العلامة")) && currentFiles.isNotEmpty()) {
             val res = dispatchInternal(context, ToolId.PDF_WATERMARK_REMOVER, currentFiles, ToolParams(), null)
-            logs.add("✓ Removed watermark")
+            logs.add("✓ Remove Watermark")
             currentFiles = res.outputFiles
         }
-        if (cmd.contains("searchable") && currentFiles.isNotEmpty()) {
-            val res = dispatchInternal(context, ToolId.MAKE_PDF_SEARCHABLE, currentFiles, ToolParams(), null)
-            logs.add("✓ Added searchable OCR text layer")
+        if ((cmd.contains("searchable") || cmd.contains("قابل للبحث")) && currentFiles.isNotEmpty()) {
+            val res = dispatchInternal(context, ToolId.MAKE_PDF_SEARCHABLE, currentFiles, ToolParams(textParam4 = "ara+eng"), null)
+            logs.add("✓ Make Searchable (AR+EN)")
             currentFiles = res.outputFiles
         }
-        if ((cmd.contains("word") || cmd.contains("docx")) && currentFiles.isNotEmpty()) {
+        if ((cmd.contains("word") || cmd.contains("docx") || cmd.contains("وورد")) && currentFiles.isNotEmpty()) {
             val res = dispatchInternal(context, ToolId.PDF_TO_WORD, currentFiles, ToolParams(), null)
-            logs.add("✓ Converted to Word (.docx)")
+            logs.add("✓ Word (.docx)")
             return res.copy(message = logs.joinToString(" -> "))
         }
-        if ((cmd.contains("excel") || cmd.contains("xlsx")) && currentFiles.isNotEmpty()) {
+        if ((cmd.contains("excel") || cmd.contains("xlsx") || cmd.contains("اكسل") || cmd.contains("إكسل")) && currentFiles.isNotEmpty()) {
             val res = dispatchInternal(context, ToolId.PDF_TO_EXCEL, currentFiles, ToolParams(), null)
-            logs.add("✓ Converted to Excel (.xlsx)")
+            logs.add("✓ Excel (.xlsx)")
             return res.copy(message = logs.joinToString(" -> "))
         }
-        if (cmd.contains("summar") && currentFiles.isNotEmpty()) {
+        if ((cmd.contains("summar") || cmd.contains("تلخيص") || cmd.contains("ملخص")) && currentFiles.isNotEmpty()) {
             val res = dispatchInternal(context, ToolId.AI_SUMMARIZER, currentFiles, ToolParams(intParam = 5), null)
-            logs.add("✓ Summarized document")
+            logs.add("✓ Summary / تلخيص")
             return res.copy(message = logs.joinToString(" -> "))
         }
-        if (cmd.contains("ocr") && currentFiles.isNotEmpty()) {
-            val res = dispatchInternal(context, ToolId.OCR, currentFiles, ToolParams(), null)
-            logs.add("✓ Extracted text via OCR")
+        if ((cmd.contains("ocr") || cmd.contains("استخراج النص") || cmd.contains("عربي")) && currentFiles.isNotEmpty()) {
+            val res = dispatchInternal(context, ToolId.OCR, currentFiles, ToolParams(textParam4 = "ara+eng"), null)
+            logs.add("✓ Arabic+English OCR")
             return res.copy(message = logs.joinToString(" -> "))
         }
 
         if (logs.isEmpty()) {
             return ToolExecutionResult(
                 success = false,
-                message = "Try commands like: 'merge and compress', 'remove shadow and make searchable', 'watermark CONFIDENTIAL', 'rotate 90', 'convert to word', 'convert to excel', 'ocr', or 'summarize'."
+                message = "Try commands like: 'merge and compress', 'ocr', 'summarize', 'convert to word', أو بالعربية: 'دمج وضغط'، 'استخراج النص'، 'تلخيص'، 'تحويل وورد'."
             )
         }
         return ToolExecutionResult(

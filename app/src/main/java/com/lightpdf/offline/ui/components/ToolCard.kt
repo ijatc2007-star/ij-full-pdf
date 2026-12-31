@@ -13,15 +13,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CameraAlt
-import androidx.compose.material.icons.rounded.Chat
-import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Crop
-import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Edit
@@ -32,8 +32,6 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Merge
 import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.ReceiptLong
-import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.Splitscreen
 import androidx.compose.material.icons.rounded.Summarize
@@ -59,27 +57,30 @@ import com.lightpdf.offline.model.ToolBadge
 import com.lightpdf.offline.model.ToolCategory
 import com.lightpdf.offline.model.ToolId
 import com.lightpdf.offline.model.ToolSpec
+import com.lightpdf.offline.ui.i18n.AppLang
+import com.lightpdf.offline.ui.i18n.LocalAppLang
+import com.lightpdf.offline.ui.i18n.ToolLocalization
 import com.lightpdf.offline.ui.theme.BrandCoral
 import com.lightpdf.offline.ui.theme.BrandEmerald
 
 fun iconForTool(tool: ToolSpec): ImageVector = when (tool.id) {
-    ToolId.CHAT_PDF, ToolId.CHAT_YOUTUBE -> Icons.Rounded.Chat
+    ToolId.CHAT_PDF, ToolId.CHAT_YOUTUBE -> Icons.AutoMirrored.Rounded.Chat
     ToolId.AI_SUMMARIZER, ToolId.AI_ANALYSIS -> Icons.Rounded.Summarize
     ToolId.PDF_TRANSLATION, ToolId.IMAGE_TRANSLATION, ToolId.TRANSLATE_SCANNED_PDF -> Icons.Rounded.Translate
-    ToolId.AI_INVOICE_GENERATOR, ToolId.INVOICE_TO_EXCEL, ToolId.RECEIPT_OCR, ToolId.PURCHASE_ORDER_OCR -> Icons.Rounded.ReceiptLong
+    ToolId.AI_INVOICE_GENERATOR, ToolId.INVOICE_TO_EXCEL, ToolId.RECEIPT_OCR, ToolId.PURCHASE_ORDER_OCR -> Icons.AutoMirrored.Rounded.ReceiptLong
     ToolId.AI_PRESENTATION_MAKER, ToolId.PDF_TO_PPT, ToolId.PPT_TO_PDF, ToolId.ODP_TO_PDF -> Icons.Rounded.Slideshow
     ToolId.PDF_TO_EXCEL, ToolId.EXCEL_TO_PDF, ToolId.IMAGE_TO_EXCEL, ToolId.BANK_STATEMENT_TO_EXCEL, ToolId.ODS_TO_PDF -> Icons.Rounded.GridOn
     ToolId.OCR, ToolId.IMAGE_TO_TEXT, ToolId.SCREENSHOT_TO_TEXT, ToolId.HANDWRITING_TO_TEXT, ToolId.CURSIVE_TO_TEXT, ToolId.MAKE_PDF_SEARCHABLE -> Icons.Rounded.DocumentScanner
     ToolId.PDF_SCANNER -> Icons.Rounded.CameraAlt
     ToolId.MERGE_PDF -> Icons.Rounded.Merge
     ToolId.SPLIT_PDF, ToolId.CUT_PDF -> Icons.Rounded.Splitscreen
-    ToolId.ROTATE_PDF, ToolId.DESKEW_PDF -> Icons.Rounded.RotateRight
+    ToolId.ROTATE_PDF, ToolId.DESKEW_PDF -> Icons.AutoMirrored.Rounded.RotateRight
     ToolId.CROP_PDF, ToolId.CROP_SCANNED_PDF -> Icons.Rounded.Crop
     ToolId.COMPRESS_PDF -> Icons.Rounded.Compress
     ToolId.PROTECT_PDF -> Icons.Rounded.Lock
     ToolId.UNLOCK_PDF -> Icons.Rounded.LockOpen
     ToolId.SIGN_PDF, ToolId.ANNOTATE_PDF, ToolId.PDF_ERASER -> Icons.Rounded.Draw
-    ToolId.PDF_COMPARISON -> Icons.Rounded.CompareArrows
+    ToolId.PDF_COMPARISON -> Icons.AutoMirrored.Rounded.CompareArrows
     ToolId.PDF_REDACTION -> Icons.Rounded.VisibilityOff
     ToolId.REPLACE_PDF_TEXT -> Icons.Rounded.FindReplace
     ToolId.ENHANCE_SCANNED_PDF, ToolId.CLEAN_UP_PDF, ToolId.PDF_SHADOW_REMOVER, ToolId.HANDWRITTEN_NOTES_ENHANCER -> Icons.Rounded.AutoFixHigh
@@ -99,7 +100,11 @@ fun ToolCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val lang = LocalAppLang.current
     val accent = Color(tool.category.accentHex)
+    val title = ToolLocalization.name(tool, lang)
+    val desc = ToolLocalization.description(tool, lang)
+
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -124,17 +129,22 @@ fun ToolCard(
                 ) {
                     Icon(
                         imageVector = iconForTool(tool),
-                        contentDescription = tool.name,
+                        contentDescription = title,
                         tint = accent,
                         modifier = Modifier.size(21.dp)
                     )
                 }
                 if (tool.badge != ToolBadge.NONE) {
                     val badgeColor = if (tool.badge == ToolBadge.HOT) BrandCoral else BrandEmerald
+                    val badgeLabel = when {
+                        lang == AppLang.AR && tool.badge == ToolBadge.HOT -> "شائع"
+                        lang == AppLang.AR && tool.badge == ToolBadge.NEW -> "جديد"
+                        else -> tool.badge.name
+                    }
                     Text(
-                        text = tool.badge.name,
+                        text = badgeLabel,
                         color = Color.White,
-                        fontSize = 9.sp,
+                        fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
@@ -145,7 +155,7 @@ fun ToolCard(
             }
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = tool.name,
+                text = title,
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -153,12 +163,12 @@ fun ToolCard(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = tool.description,
+                text = desc,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = 15.sp
+                lineHeight = 16.sp
             )
         }
     }

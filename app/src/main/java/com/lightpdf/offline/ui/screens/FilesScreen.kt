@@ -11,14 +11,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
@@ -42,6 +41,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lightpdf.offline.engine.FileStorageHelper
+import com.lightpdf.offline.ui.i18n.LocalAppLang
+import com.lightpdf.offline.ui.i18n.tr
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -53,13 +54,19 @@ fun FilesScreen(
     onPreviewPdf: (File) -> Unit
 ) {
     val context = LocalContext.current
+    val lang = LocalAppLang.current
     var files by remember { mutableStateOf(FileStorageHelper.listSavedOutputs(context)) }
     val fmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US) }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("My Offline Outputs (${files.size})", fontWeight = FontWeight.Bold) },
+                title = {
+                    Text(
+                        tr(lang, "ملفاتي المحفوظة (${files.size})", "My Offline Outputs (${files.size})"),
+                        fontWeight = FontWeight.Bold
+                    )
+                },
                 actions = {
                     IconButton(onClick = { files = FileStorageHelper.listSavedOutputs(context) }) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "Refresh")
@@ -76,7 +83,11 @@ fun FilesScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "No generated files yet. Run any of the 107 offline tools!",
+                    text = tr(
+                        lang,
+                        "لا توجد ملفات ناتجة بعد. استخدم أي أداة من الـ 107 أدوات!",
+                        "No generated files yet. Run any of the 107 offline tools!"
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -116,7 +127,7 @@ fun FilesScreen(
                                 IconButton(onClick = {
                                     try {
                                         val saved = FileStorageHelper.saveToDownloads(context, file)
-                                        Toast.makeText(context, "Saved to $saved", Toast.LENGTH_LONG).show()
+                                        Toast.makeText(context, tr(lang, "تم الحفظ في $saved", "Saved to $saved"), Toast.LENGTH_LONG).show()
                                     } catch (e: Exception) {
                                         Toast.makeText(context, e.message, Toast.LENGTH_SHORT).show()
                                     }
@@ -131,7 +142,7 @@ fun FilesScreen(
                                 IconButton(onClick = {
                                     try { FileStorageHelper.openFileExternally(context, file) } catch (_: Exception) {}
                                 }) {
-                                    Icon(Icons.Rounded.OpenInNew, contentDescription = "Open")
+                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open")
                                 }
                                 Spacer(modifier = Modifier.weight(1f))
                                 IconButton(onClick = {

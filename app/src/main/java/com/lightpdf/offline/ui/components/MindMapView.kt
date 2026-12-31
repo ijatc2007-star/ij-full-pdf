@@ -41,6 +41,7 @@ private val branchColors = listOf(
 
 @Composable
 fun MindMapView(root: MindMapNode, modifier: Modifier = Modifier) {
+    val lang = com.lightpdf.offline.ui.i18n.LocalAppLang.current
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -48,7 +49,7 @@ fun MindMapView(root: MindMapNode, modifier: Modifier = Modifier) {
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text(
-                text = "Visual Mind Map",
+                text = com.lightpdf.offline.ui.i18n.tr(lang, "الخريطة الذهنية التفاعلية", "Visual Mind Map"),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
             )
             Spacer(modifier = Modifier.height(10.dp))
