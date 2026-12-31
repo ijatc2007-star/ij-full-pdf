@@ -1,0 +1,975 @@
+package com.lightpdf.offline.ui.screens
+
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import com.lightpdf.offline.engine.ConversionEngine
+import com.lightpdf.offline.engine.FileStorageHelper
+import com.lightpdf.offline.engine.ImageEnhanceEngine
+import com.lightpdf.offline.engine.OcrEngine
+import com.lightpdf.offline.engine.PdfCoreEngine
+import com.lightpdf.offline.engine.ToolDispatcher
+import com.lightpdf.offline.model.CanvasOverlayData
+import com.lightpdf.offline.model.ChatMessage
+import com.lightpdf.offline.model.ToolExecutionResult
+import com.lightpdf.offline.model.ToolId
+import com.lightpdf.offline.model.ToolParams
+import com.lightpdf.offline.model.ToolSpec
+import com.lightpdf.offline.model.ToolUiMode
+import com.lightpdf.offline.ui.components.InteractiveCanvasEditor
+import com.lightpdf.offline.ui.components.ResultCard
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ToolWorkspaceScreen(
+    tool: ToolSpec,
+    onBack: () -> Unit,
+    onPreviewPdf: (File) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val selectedFiles = remember(tool.id) { mutableStateListOf<File>() }
+    var isRunning by remember(tool.id) { mutableStateOf(false) }
+    var result by remember(tool.id) { mutableStateOf<ToolExecutionResult?>(null) }
+
+    // Shared parameter states
+    var text1 by remember(tool.id) { mutableStateOf("") }
+    var text2 by remember(tool.id) { mutableStateOf("") }
+    var text3 by remember(tool.id) { mutableStateOf("") }
+    var text4 by remember(tool.id) { mutableStateOf("") }
+    var intParam by remember(tool.id) {
+        mutableIntStateOf(
+            when (tool.id) {
+                ToolId.ROTATE_PDF -> 90
+                ToolId.COMPRESS_PDF -> 55
+                ToolId.AI_SUMMARIZER -> 5
+                else -> 0
+            }
+        )
+    }
+    var floatParam by remember(tool.id) {
+        mutableFloatStateOf(
+            when (tool.id) {
+                ToolId.WATERMARK_PDF -> 0.25f
+                ToolId.CROP_PDF -> 10f
+                else -> 0.5f
+            }
+        )
+    }
+    var boolParam by remember(tool.id) { mutableStateOf(false) }
+
+    // Structured form map (W-9, W-4, Invoice)
+    val formFields = remember(tool.id) {
+        mutableStateOf(
+            when (tool.id) {
+                ToolId.AI_INVOICE_GENERATOR -> mapOf(
+                    "company" to "Acme Studio LLC",
+                    "client" to "Client Corp",
+                    "invoiceNo" to "INV-2026-001",
+                    "date" to "2026-12-30",
+                    "currency" to "$",
+                    "tax" to "5",
+                    "items" to "Design Services, 2, 150\nConsulting Hours, 3, 100"
+                )
+                ToolId.FILL_OUT_W9 -> mapOf(
+                    "name" to "",
+                    "business" to "",
+                    "classification" to "Individual/sole proprietor",
+                    "address" to "",
+                    "cityStateZip" to "",
+                    "tin" to "",
+                    "signature" to "",
+                    "date" to "2026-12-30"
+                )
+                ToolId.FILL_OUT_W4 -> mapOf(
+                    "name" to "",
+                    "ssn" to "",
+                    "address" to "",
+                    "filingStatus" to "Single or Married filing separately",
+                    "multipleJobs" to "No",
+                    "dependents" to "0",
+                    "otherIncome" to "0",
+                    "deductions" to "0",
+                    "extraWithholding" to "0",
+                    "signature" to "",
+                    "date" to "2026-12-30"
+                )
+                else -> emptyMap()
+            }
+        )
+    }
+
+    // Canvas editor states
+    var canvasBitmap by remember(tool.id) { mutableStateOf<Bitmap?>(null) }
+    var canvasPageIndex by remember(tool.id) { mutableIntStateOf(0) }
+    var canvasPageCount by remember(tool.id) { mutableIntStateOf(1) }
+    var canvasOverlay by remember(tool.id) { mutableStateOf(CanvasOverlayData()) }
+
+    // Chat state for ChatPDF & ChatYouTube
+    val chatMessages = remember(tool.id) { mutableStateListOf<ChatMessage>() }
+    var chatInput by remember(tool.id) { mutableStateOf("") }
+
+    // Camera capture temp file for PDF Scanner
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (ok && pendingCameraFile != null && pendingCameraFile!!.length() > 0) {
+            selectedFiles.add(pendingCameraFile!!)
+        }
+    }
+
+    // Single & Multi file pickers
+    val singlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val f = withContext(Dispatchers.IO) { FileStorageHelper.copyUriToWorkFile(context, uri) }
+                if (tool.uiMode == ToolUiMode.TWO_PDF_COMPARE) {
+                    if (selectedFiles.size >= 2) selectedFiles.clear()
+                    selectedFiles.add(f)
+                } else {
+                    selectedFiles.clear()
+                    selectedFiles.add(f)
+                }
+                result = null
+                canvasPageIndex = 0
+                // Auto-load content for editors or metadata
+                if (tool.id == ToolId.WORD_EDITOR) {
+                    text1 = f.nameWithoutExtension
+                    text2 = withContext(Dispatchers.IO) { ConversionEngine.extractTextFromDocx(f) }
+                } else if (tool.id == ToolId.MARKDOWN_EDITOR) {
+                    text1 = f.nameWithoutExtension
+                    text2 = withContext(Dispatchers.IO) { f.readText() }
+                } else if (tool.id == ToolId.METADATA_EDITOR) {
+                    val meta = withContext(Dispatchers.IO) { PdfCoreEngine.readMetadata(f) }
+                    text1 = meta["Title"].orEmpty()
+                    text2 = meta["Author"].orEmpty()
+                    text3 = meta["Subject"].orEmpty()
+                    text4 = meta["Keywords"].orEmpty()
+                } else if (tool.id == ToolId.EDIT_SCANNED_PDF_TEXT) {
+                    isRunning = true
+                    text1 = withContext(Dispatchers.IO) { OcrEngine.ocrFile(f) }
+                    isRunning = false
+                }
+            }
+        }
+    }
+
+    val multiPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                val copied = withContext(Dispatchers.IO) {
+                    uris.map { FileStorageHelper.copyUriToWorkFile(context, it) }
+                }
+                selectedFiles.addAll(copied)
+                result = null
+            }
+        }
+    }
+
+    // Load canvas preview bitmap when in INTERACTIVE_CANVAS mode
+    LaunchedEffect(selectedFiles.firstOrNull(), canvasPageIndex) {
+        if (tool.uiMode != ToolUiMode.INTERACTIVE_CANVAS) return@LaunchedEffect
+        val file = selectedFiles.firstOrNull() ?: return@LaunchedEffect
+        try {
+            val (cnt, bmp) = withContext(Dispatchers.IO) {
+                if (file.extension.equals("pdf", ignoreCase = true)) {
+                    PdfCoreEngine.getPageCount(file) to PdfCoreEngine.renderPageBitmap(file, canvasPageIndex, scale = 1.6f)
+                } else {
+                    1 to ImageEnhanceEngine.decodeBitmapSafe(file, maxDim = 1600)
+                }
+            }
+            canvasBitmap?.recycle()
+            canvasPageCount = cnt
+            canvasBitmap = bmp
+        } catch (_: Exception) {
+        }
+    }
+
+    DisposableEffect(tool.id) {
+        onDispose { canvasBitmap?.recycle() }
+    }
+
+    fun launchPicker() {
+        val mimes = tool.mimeTypes.toTypedArray()
+        when (tool.uiMode) {
+            ToolUiMode.MULTI_PDF, ToolUiMode.MULTI_IMAGE, ToolUiMode.SCANNER, ToolUiMode.AI_AGENT ->
+                multiPicker.launch(mimes)
+            else -> singlePicker.launch(mimes)
+        }
+    }
+
+    fun runTool() {
+        scope.launch {
+            isRunning = true
+            result = null
+            val params = ToolParams(
+                textParam1 = text1,
+                textParam2 = text2,
+                textParam3 = text3,
+                textParam4 = text4,
+                intParam = intParam,
+                floatParam = floatParam,
+                boolParam = boolParam,
+                mapParams = formFields.value
+            )
+            result = ToolDispatcher.execute(
+                context = context,
+                toolId = tool.id,
+                inputFiles = selectedFiles.toList(),
+                params = params,
+                canvasOverlay = canvasOverlay
+            )
+            isRunning = false
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(tool.name, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(
+                            text = "${tool.category.title} • 100% Offline & Free",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Description banner
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Text(
+                    text = tool.description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+
+            // =================================================================
+            // FILE PICKER SECTION (when applicable)
+            // =================================================================
+            val needsFilePicker = tool.uiMode !in setOf(
+                ToolUiMode.GENERATOR_PDF,
+                ToolUiMode.GENERATOR_PPT,
+                ToolUiMode.GENERATOR_INVOICE,
+                ToolUiMode.FORM_W9,
+                ToolUiMode.FORM_W4
+            )
+
+            if (needsFilePicker) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { launchPicker() },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.UploadFile, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            when (tool.uiMode) {
+                                ToolUiMode.MULTI_PDF -> "Add PDF Files"
+                                ToolUiMode.MULTI_IMAGE -> "Select Images"
+                                ToolUiMode.TWO_PDF_COMPARE -> "Pick PDF (${selectedFiles.size}/2)"
+                                ToolUiMode.SCANNER -> "Add From Gallery"
+                                ToolUiMode.RICH_EDITOR -> "Import File (Optional)"
+                                ToolUiMode.MINDMAP, ToolUiMode.CHAT_DOCUMENT -> "Load File (Optional)"
+                                else -> "Select File"
+                            }
+                        )
+                    }
+
+                    if (tool.uiMode == ToolUiMode.SCANNER) {
+                        OutlinedButton(onClick = {
+                            val imgFile = File(FileStorageHelper.workDir(context), "scan_${System.currentTimeMillis()}.jpg")
+                            pendingCameraFile = imgFile
+                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", imgFile)
+                            cameraLauncher.launch(uri)
+                        }) {
+                            Icon(Icons.Rounded.CameraAlt, contentDescription = "Camera")
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Camera")
+                        }
+                    }
+                }
+
+                if (selectedFiles.isNotEmpty()) {
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(
+                                text = "Selected Files (${selectedFiles.size})",
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            selectedFiles.forEachIndexed { idx, file ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}. ${file.name} (${FileStorageHelper.formatFileSize(file.length())})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(onClick = { selectedFiles.removeAt(idx) }) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Remove")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // =================================================================
+            // MODE-SPECIFIC WORKSPACES & TOOL OPTIONS
+            // =================================================================
+            when (tool.uiMode) {
+                ToolUiMode.INTERACTIVE_CANVAS -> {
+                    val bmp = canvasBitmap
+                    if (bmp != null) {
+                        val isRemoval = tool.id in setOf(
+                            ToolId.AI_IMAGE_WATERMARK_REMOVER,
+                            ToolId.AI_LOGO_REMOVER,
+                            ToolId.AI_STICKER_REMOVER,
+                            ToolId.IMAGE_TEXT_REMOVER
+                        )
+                        InteractiveCanvasEditor(
+                            previewBitmap = bmp,
+                            pageIndex = canvasPageIndex,
+                            pageCount = canvasPageCount,
+                            isRemovalBrushMode = isRemoval,
+                            defaultEraserMode = tool.id == ToolId.PDF_ERASER,
+                            onPageChange = { canvasPageIndex = it },
+                            onOverlayChanged = { canvasOverlay = it }
+                        )
+                    } else {
+                        Text(
+                            text = "Select a file above to open the interactive offline canvas.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                ToolUiMode.CHAT_DOCUMENT -> {
+                    if (tool.id == ToolId.CHAT_YOUTUBE || selectedFiles.isEmpty()) {
+                        OutlinedTextField(
+                            value = text2,
+                            onValueChange = { text2 = it },
+                            label = {
+                                Text(if (tool.id == ToolId.CHAT_YOUTUBE) "Paste YouTube Transcript / Subtitles (.srt/.vtt)" else "Or Paste Document Text")
+                            },
+                            minLines = 3,
+                            maxLines = 6,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("Summarize", "Key topics & stats", "Important dates", "Main conclusions").forEach { prompt ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { chatInput = prompt },
+                                label = { Text(prompt) }
+                            )
+                        }
+                    }
+                    chatMessages.forEach { msg ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (msg.isUser) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surface
+                                )
+                                .padding(12.dp)
+                        ) {
+                            Column {
+                                Text(
+                                    text = if (msg.isUser) "You" else "IJ FULL PDF AI",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(text = msg.text, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = chatInput,
+                            onValueChange = { chatInput = it },
+                            placeholder = { Text("Ask a question offline...") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                        Button(
+                            enabled = !isRunning && chatInput.isNotBlank(),
+                            onClick = {
+                                val q = chatInput.trim()
+                                chatInput = ""
+                                chatMessages.add(ChatMessage(true, q))
+                                scope.launch {
+                                    isRunning = true
+                                    val res = ToolDispatcher.execute(
+                                        context,
+                                        tool.id,
+                                        selectedFiles.toList(),
+                                        ToolParams(textParam1 = q, textParam2 = text2)
+                                    )
+                                    chatMessages.add(ChatMessage(false, res.textOutput ?: res.message))
+                                    isRunning = false
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Rounded.Send, contentDescription = "Send")
+                        }
+                    }
+                }
+
+                ToolUiMode.AI_AGENT -> {
+                    OutlinedTextField(
+                        value = text1,
+                        onValueChange = { text1 = it },
+                        label = { Text("Describe your offline PDF task") },
+                        placeholder = { Text("e.g. compress and watermark CONFIDENTIAL") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            "compress and watermark CONFIDENTIAL",
+                            "remove shadow and make searchable",
+                            "merge and compress",
+                            "convert to word",
+                            "convert to excel",
+                            "ocr",
+                            "summarize"
+                        ).forEach { cmd ->
+                            FilterChip(selected = text1 == cmd, onClick = { text1 = cmd }, label = { Text(cmd) })
+                        }
+                    }
+                }
+
+                ToolUiMode.MINDMAP -> {
+                    OutlinedTextField(
+                        value = text1,
+                        onValueChange = { text1 = it },
+                        label = { Text("Central Topic Title") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = text2,
+                        onValueChange = { text2 = it },
+                        label = { Text("Or Paste Outline / Notes (optional if PDF selected)") },
+                        minLines = 4,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                ToolUiMode.GENERATOR_PDF -> {
+                    OutlinedTextField(
+                        value = text1,
+                        onValueChange = { text1 = it },
+                        label = { Text("Document Title") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("Report", "Resume", "Proposal", "Study Notes", "Letter").forEach { tpl ->
+                            FilterChip(
+                                selected = text2 == tpl || (text2.isEmpty() && tpl == "Report"),
+                                onClick = { text2 = tpl },
+                                label = { Text(tpl) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = text3,
+                        onValueChange = { text3 = it },
+                        label = { Text("Document Content / Sections") },
+                        minLines = 6,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                ToolUiMode.GENERATOR_PPT -> {
+                    OutlinedTextField(
+                        value = text1,
+                        onValueChange = { text1 = it },
+                        label = { Text("Presentation Topic") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = text2,
+                        onValueChange = { text2 = it },
+                        label = { Text("Slides Outline (separate slides with blank line)") },
+                        placeholder = { Text("Slide 1 Title\n- Bullet 1\n- Bullet 2\n\nSlide 2 Title\n- Detail") },
+                        minLines = 6,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                ToolUiMode.GENERATOR_INVOICE -> {
+                    FormFieldsBlock(
+                        fields = listOf(
+                            "company" to "Your Company / Name",
+                            "client" to "Bill To (Client)",
+                            "invoiceNo" to "Invoice Number",
+                            "date" to "Invoice Date",
+                            "currency" to "Currency Symbol (e.g. $, €, SAR)",
+                            "tax" to "Tax Rate (%)",
+                            "items" to "Line Items (one per line: Name, Qty, UnitPrice)"
+                        ),
+                        state = formFields.value,
+                        onUpdate = { k, v -> formFields.value = formFields.value + (k to v) }
+                    )
+                }
+
+                ToolUiMode.FORM_W9 -> {
+                    FormFieldsBlock(
+                        fields = listOf(
+                            "name" to "1. Name (as shown on tax return)",
+                            "business" to "2. Business Name (optional)",
+                            "classification" to "3. Tax Classification",
+                            "address" to "5. Street Address",
+                            "cityStateZip" to "6. City, State, ZIP",
+                            "tin" to "Part I: SSN or EIN",
+                            "signature" to "Part II: Signature Name",
+                            "date" to "Date"
+                        ),
+                        state = formFields.value,
+                        onUpdate = { k, v -> formFields.value = formFields.value + (k to v) }
+                    )
+                }
+
+                ToolUiMode.FORM_W4 -> {
+                    FormFieldsBlock(
+                        fields = listOf(
+                            "name" to "Step 1(a) Full Name",
+                            "ssn" to "Step 1(b) Social Security Number",
+                            "address" to "Step 1(a) Home Address",
+                            "filingStatus" to "Step 1(c) Filing Status",
+                            "multipleJobs" to "Step 2 Multiple Jobs (Yes/No)",
+                            "dependents" to "Step 3 Claim Dependents ($)",
+                            "otherIncome" to "Step 4(a) Other Income ($)",
+                            "deductions" to "Step 4(b) Deductions ($)",
+                            "extraWithholding" to "Step 4(c) Extra Withholding ($)",
+                            "signature" to "Step 5 Employee Signature",
+                            "date" to "Date"
+                        ),
+                        state = formFields.value,
+                        onUpdate = { k, v -> formFields.value = formFields.value + (k to v) }
+                    )
+                }
+
+                ToolUiMode.RICH_EDITOR -> {
+                    OutlinedTextField(
+                        value = text1,
+                        onValueChange = { text1 = it },
+                        label = { Text("Document File Name") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = text2,
+                        onValueChange = { text2 = it },
+                        label = { Text(if (tool.id == ToolId.MARKDOWN_EDITOR) "Markdown Content" else "Document Text Content") },
+                        minLines = 8,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                else -> {
+                    // Tool-specific options for standard file tools
+                    ToolSpecificOptions(
+                        toolId = tool.id,
+                        text1 = text1, onText1 = { text1 = it },
+                        text2 = text2, onText2 = { text2 = it },
+                        text3 = text3, onText3 = { text3 = it },
+                        text4 = text4, onText4 = { text4 = it },
+                        intParam = intParam, onIntParam = { intParam = it },
+                        floatParam = floatParam, onFloatParam = { floatParam = it },
+                        boolParam = boolParam, onBoolParam = { boolParam = it }
+                    )
+                }
+            }
+
+            // =================================================================
+            // EXECUTE ACTION BUTTON (hidden for Chat mode which has Send)
+            // =================================================================
+            if (tool.uiMode != ToolUiMode.CHAT_DOCUMENT) {
+                Button(
+                    onClick = { runTool() },
+                    enabled = !isRunning,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    if (isRunning) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.height(22.dp).width(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text("Processing Offline...")
+                    } else {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Run ${tool.name}", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // Result card
+            result?.let { res ->
+                ResultCard(result = res, onPreviewPdf = onPreviewPdf)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FormFieldsBlock(
+    fields: List<Pair<String, String>>,
+    state: Map<String, String>,
+    onUpdate: (String, String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        fields.forEach { (key, label) ->
+            val multiLine = key == "items"
+            OutlinedTextField(
+                value = state[key].orEmpty(),
+                onValueChange = { onUpdate(key, it) },
+                label = { Text(label) },
+                minLines = if (multiLine) 4 else 1,
+                singleLine = !multiLine,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+private fun ToolSpecificOptions(
+    toolId: ToolId,
+    text1: String, onText1: (String) -> Unit,
+    text2: String, onText2: (String) -> Unit,
+    text3: String, onText3: (String) -> Unit,
+    text4: String, onText4: (String) -> Unit,
+    intParam: Int, onIntParam: (Int) -> Unit,
+    floatParam: Float, onFloatParam: (Float) -> Unit,
+    boolParam: Boolean, onBoolParam: (Boolean) -> Unit
+) {
+    when (toolId) {
+        ToolId.ROTATE_PDF -> {
+            Text("Rotation Angle", fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(90, 180, 270).forEach { deg ->
+                    FilterChip(selected = intParam == deg, onClick = { onIntParam(deg) }, label = { Text("${deg}°") })
+                }
+            }
+            OutlinedTextField(
+                value = text1,
+                onValueChange = onText1,
+                label = { Text("Pages (leave blank for all, e.g. 1, 3-5)") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+        }
+
+        ToolId.SPLIT_PDF -> {
+            OutlinedTextField(
+                value = text1,
+                onValueChange = onText1,
+                label = { Text("Page range to extract (leave blank to split every page)") },
+                placeholder = { Text("e.g. 1-3, 5") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+        }
+
+        ToolId.REMOVE_PDF_PAGES -> {
+            OutlinedTextField(
+                value = text1,
+                onValueChange = onText1,
+                label = { Text("Pages to remove (e.g. 2, 4-6)") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+        }
+
+        ToolId.COMPRESS_PDF -> {
+            Text("Compression Quality: $intParam% (lower = smaller file)", fontWeight = FontWeight.SemiBold)
+            Slider(
+                value = intParam.toFloat().coerceIn(20f, 90f),
+                onValueChange = { onIntParam(it.toInt()) },
+                valueRange = 20f..90f
+            )
+        }
+
+        ToolId.CROP_PDF -> {
+            Text("Margin Crop: ${floatParam.toInt()}% on all edges", fontWeight = FontWeight.SemiBold)
+            Slider(
+                value = floatParam.coerceIn(2f, 30f),
+                onValueChange = onFloatParam,
+                valueRange = 2f..30f
+            )
+        }
+
+        ToolId.CUT_PDF -> {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(if (boolParam) "Cut Horizontally (Top / Bottom)" else "Cut Vertically (Left / Right)")
+                Switch(checked = boolParam, onCheckedChange = onBoolParam)
+            }
+        }
+
+        ToolId.RESIZE_PDF -> {
+            Text("Target Page Size", fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("A4", "LETTER", "LEGAL", "A3", "A5").forEach { sz ->
+                    FilterChip(
+                        selected = text1 == sz || (text1.isEmpty() && sz == "A4"),
+                        onClick = { onText1(sz) },
+                        label = { Text(sz) }
+                    )
+                }
+            }
+        }
+
+        ToolId.WATERMARK_PDF -> {
+            OutlinedTextField(
+                value = text1,
+                onValueChange = onText1,
+                label = { Text("Watermark Text") },
+                placeholder = { Text("CONFIDENTIAL") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+            Text("Opacity: ${(floatParam * 100).toInt()}%", fontWeight = FontWeight.SemiBold)
+            Slider(value = floatParam.coerceIn(0.1f, 0.85f), onValueChange = onFloatParam, valueRange = 0.1f..0.85f)
+        }
+
+        ToolId.PROTECT_PDF -> {
+            OutlinedTextField(
+                value = text1,
+                onValueChange = onText1,
+                label = { Text("Open Password (required)") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+            OutlinedTextField(
+                value = text2,
+                onValueChange = onText2,
+                label = { Text("Owner Password (optional)") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+        }
+
+        ToolId.UNLOCK_PDF -> {
+            OutlinedTextField(
+                value = text1,
+                onValueChange = onText1,
+                label = { Text("Current PDF Password") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+        }
+
+        ToolId.REPLACE_PDF_TEXT -> {
+            OutlinedTextField(value = text1, onValueChange = onText1, label = { Text("Find Text") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(value = text2, onValueChange = onText2, label = { Text("Replace With") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        }
+
+        ToolId.EDIT_SCANNED_PDF_TEXT -> {
+            OutlinedTextField(
+                value = text1,
+                onValueChange = onText1,
+                label = { Text("OCR Extracted Text (edit freely, then click Run)") },
+                minLines = 6,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        ToolId.PDF_REDACTION -> {
+            OutlinedTextField(
+                value = text1,
+                onValueChange = onText1,
+                label = { Text("Sensitive Words / Phrases to Redact (comma-separated)") },
+                placeholder = { Text("SSN, Account Number, Secret") },
+                minLines = 2,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        ToolId.MAKE_PDF_FILLABLE -> {
+            OutlinedTextField(
+                value = text1,
+                onValueChange = onText1,
+                label = { Text("Interactive Form Field Names (comma-separated)") },
+                placeholder = { Text("Full Name, Date, Email, Signature") },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        ToolId.PDF_FORM_FILLER -> {
+            OutlinedTextField(
+                value = text1,
+                onValueChange = onText1,
+                label = { Text("Form Values (Field=Value, one per line)") },
+                placeholder = { Text("Full Name=John Doe\nDate=2026-12-30") },
+                minLines = 4,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        ToolId.METADATA_EDITOR -> {
+            OutlinedTextField(value = text1, onValueChange = onText1, label = { Text("Title") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(value = text2, onValueChange = onText2, label = { Text("Author") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(value = text3, onValueChange = onText3, label = { Text("Subject") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(value = text4, onValueChange = onText4, label = { Text("Keywords") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        }
+
+        ToolId.AI_SUMMARIZER -> {
+            Text("Summary Length: $intParam key sentences", fontWeight = FontWeight.SemiBold)
+            Slider(
+                value = intParam.toFloat().coerceIn(2f, 12f),
+                onValueChange = { onIntParam(it.toInt()) },
+                valueRange = 2f..12f
+            )
+        }
+
+        ToolId.PDF_TRANSLATION, ToolId.IMAGE_TRANSLATION, ToolId.TRANSLATE_SCANNED_PDF -> {
+            Text("Target Language (100% Offline Dictionary + Custom Glossary)", fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("AR" to "Arabic", "ES" to "Spanish", "FR" to "French", "DE" to "German", "EN" to "English").forEach { (code, name) ->
+                    FilterChip(
+                        selected = text1 == code || (text1.isEmpty() && code == "AR"),
+                        onClick = { onText1(code) },
+                        label = { Text(name) }
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = text2,
+                onValueChange = onText2,
+                label = { Text("Custom Offline Glossary (optional: word=translation per line)") },
+                minLines = 3,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        else -> {}
+    }
+}
