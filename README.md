@@ -5,8 +5,9 @@
 
 A comprehensive, 100% free, 100% offline Android application implementing all **107 PDF, OCR, Image, Conversion, Editing, and On-Device AI tools** with zero subscriptions, zero ads, and zero cloud uploads.
 
-## Download APK
-Download the latest signed APK directly from the [Releases](https://github.com/ijatc2007-star/ij-full-pdf/releases/latest) page (`IJ_FULL_PDF.apk`).
+## Download APK (Direct Link)
+- **Direct APK Download:** [IJ_FULL_PDF.apk](https://github.com/ijatc2007-star/ij-full-pdf/raw/main/releases/IJ_FULL_PDF.apk) (`61 MB`, Signed APK v2, Android 8.0+)
+- **Release Page:** [v1.0.0](https://github.com/ijatc2007-star/ij-full-pdf/releases/tag/v1.0.0)
 
 ## Features (All 107 Tools Offline)
 - **AI Tools (13):** IJ FULL PDF AI Agent, AI PDF Generator, AI Presentation Maker (PPTX + PDF), AI Invoice Generator, ChatPDF (local BM25 Q&A with page citations), AI Create Mindmaps, AI Summarizer, AI Analysis, ChatYouTube (offline transcript/SRT/VTT Q&A), PDF Form Filler, and Offline Dictionary/Glossary Translation (PDF, Image, Scanned PDF).
