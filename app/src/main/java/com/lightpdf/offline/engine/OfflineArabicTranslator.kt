@@ -172,6 +172,55 @@ object OfflineArabicTranslator {
         return@withContext dictResult to false
     }
 
+    /**
+     * Fast batch translator for Live Camera Lens frames: opens ONE ML Kit Translator instance
+     * per frame to translate all detected text lines offline with minimal latency.
+     */
+    suspend fun translateLinesOfflineBatch(
+        context: Context,
+        lines: List<String>,
+        targetLangCode: String,
+        sourceLangCode: String? = null
+    ): Pair<List<String>, Boolean> = withContext(Dispatchers.IO) {
+        if (lines.isEmpty()) return@withContext emptyList<String>() to false
+
+        val combinedSample = lines.joinToString(" ")
+        val target = toMlKitCode(targetLangCode)
+        val source = if (!sourceLangCode.isNullOrBlank() && !sourceLangCode.equals("AUTO", true)) {
+            toMlKitCode(sourceLangCode)
+        } else {
+            if (OcrEngine.containsArabic(combinedSample)) {
+                if (target == TranslateLanguage.ARABIC) TranslateLanguage.ENGLISH else TranslateLanguage.ARABIC
+            } else {
+                TranslateLanguage.ENGLISH
+            }
+        }
+
+        val downloaded = getDownloadedPackCodes()
+        if (source != target && source in downloaded && target in downloaded) {
+            val options = TranslatorOptions.Builder()
+                .setSourceLanguage(source)
+                .setTargetLanguage(target)
+                .build()
+            val translator = Translation.getClient(options)
+            try {
+                val translated = lines.map { line ->
+                    val t = line.trim()
+                    if (t.isEmpty()) "" else translator.translate(t).await()
+                }
+                return@withContext translated to true
+            } catch (_: Exception) {
+                // Fall back to built-in dictionary
+            } finally {
+                translator.close()
+            }
+        }
+
+        val savedCustom = loadCustomGlossaryRaw(context)
+        val fallback = lines.map { OfflineAiEngine.translateOffline(it, targetLangCode, savedCustom) }
+        return@withContext fallback to false
+    }
+
     fun loadCustomGlossaryRaw(context: Context): String {
         return context.getSharedPreferences(PREF_CUSTOM_DICT, Context.MODE_PRIVATE)
             .getString(KEY_ENTRIES, "") ?: ""

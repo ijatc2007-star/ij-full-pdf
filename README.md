@@ -5,9 +5,16 @@
 
 A comprehensive, 100% free, 100% offline Android application implementing all **107 PDF, OCR, Image, Conversion, Editing, and On-Device AI tools** with zero subscriptions, zero ads, and zero cloud uploads.
 
-## Download APK (Direct Link — v1.2.0)
-- **Direct APK Download:** [IJ_FULL_PDF.apk](https://github.com/ijatc2007-star/ij-full-pdf/raw/main/releases/IJ_FULL_PDF.apk) (`41 MB`, Signed APK v2, ARM64 + ARMv7, Android 8.0+)
-- **Latest Release:** [v1.2.0 — Major Tool Fixes + Downloadable Offline Arabic Dictionary & Translator](https://github.com/ijatc2007-star/ij-full-pdf/releases/tag/v1.2.0)
+## Download APK (Direct Link — v1.3.0)
+- **Direct APK Download:** [IJ_FULL_PDF.apk](https://github.com/ijatc2007-star/ij-full-pdf/raw/main/releases/IJ_FULL_PDF.apk) (`42 MB`, Signed APK v2, ARM64 + ARMv7, Android 8.0+)
+- **Latest Release:** [v1.3.0 — Live Camera Lens Offline Translator (AR Overlay)](https://github.com/ijatc2007-star/ij-full-pdf/releases/tag/v1.3.0)
+
+## What's New in v1.3.0
+- **Live Camera Lens Offline Translator (`الترجمة عبر توجيه عدسة الكاميرا`):**
+  - Powered by **AndroidX CameraX 1.4** + **Tesseract 5 Line-Level OCR (`LiveOcrSession`)** + **ML Kit Offline Translation**.
+  - Point your camera at any English or Arabic printed text to see **live AR translated overlay boxes** floating directly over the real-world text 100% offline!
+  - Includes **Flashlight/Torch toggle**, **Freeze & Read mode**, **Source/Target language chips** (`EN`, `عربي`, `عربي+EN` → `العربية`, `English`, `FR`, `ES`, `DE`, `TR`), one-tap **Copy**, and **Save as Translated PDF**.
+  - Accessible directly from the **Home Screen hero banner**, **Offline Dictionary tab**, and **Image Translation tool**.
 
 ## What's New in v1.2.0
 - **Downloadable Offline Arabic Dictionary & Neural Translator (`القاموس أوفلاين`):**

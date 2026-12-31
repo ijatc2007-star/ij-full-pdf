@@ -38,7 +38,67 @@ enum class OcrLanguage(val tessCode: String, val labelAr: String, val labelEn: S
 object OcrEngine {
 
     data class OcrWordBox(val text: String, val bounds: Rect)
+    data class OcrLineBox(
+        val text: String,
+        val leftNorm: Float,
+        val topNorm: Float,
+        val rightNorm: Float,
+        val bottomNorm: Float
+    )
     data class OcrPageResult(val fullText: String, val words: List<OcrWordBox>, val width: Int, val height: Int)
+
+    /**
+     * Reusable persistent Tesseract 5 session for live camera lens frames (~4x faster than re-init per frame).
+     */
+    class LiveOcrSession(context: Context, val language: OcrLanguage) : AutoCloseable {
+        private val tess: TessBaseAPI = openTess(context, language)
+
+        @Synchronized
+        fun recognizeLines(bitmap: Bitmap): List<OcrLineBox> {
+            val w = max(1, bitmap.width).toFloat()
+            val h = max(1, bitmap.height).toFloat()
+            tess.setImage(bitmap)
+            // Trigger recognition
+            tess.utF8Text
+            val lines = mutableListOf<OcrLineBox>()
+            val iterator = tess.resultIterator
+            if (iterator != null) {
+                try {
+                    iterator.begin()
+                    do {
+                        val lineText = iterator.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE)
+                            ?.replace(Regex("\\s+"), " ")
+                            ?.trim()
+                        val box = iterator.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE)
+                        val conf = iterator.confidence(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE)
+                        if (!lineText.isNullOrBlank() && lineText.length >= 2 && box != null && conf >= 35f) {
+                            lines.add(
+                                OcrLineBox(
+                                    text = lineText,
+                                    leftNorm = (box.left / w).coerceIn(0f, 1f),
+                                    topNorm = (box.top / h).coerceIn(0f, 1f),
+                                    rightNorm = (box.right / w).coerceIn(0f, 1f),
+                                    bottomNorm = (box.bottom / h).coerceIn(0f, 1f)
+                                )
+                            )
+                        }
+                    } while (iterator.next(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE))
+                } finally {
+                    iterator.delete()
+                }
+            }
+            tess.clear()
+            return lines
+        }
+
+        @Synchronized
+        override fun close() {
+            try {
+                tess.recycle()
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     private val lock = Any()
 

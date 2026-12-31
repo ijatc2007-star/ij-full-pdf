@@ -125,7 +125,8 @@ private val translationTools = setOf(
 fun ToolWorkspaceScreen(
     tool: ToolSpec,
     onBack: () -> Unit,
-    onPreviewPdf: (File) -> Unit
+    onPreviewPdf: (File) -> Unit,
+    onOpenCameraLens: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lang = LocalAppLang.current
@@ -413,6 +414,24 @@ fun ToolWorkspaceScreen(
                             }
                         }
                     }
+                }
+            }
+
+            // Direct Live Camera Lens button inside Image Translation tool
+            if (tool.id == ToolId.IMAGE_TRANSLATION) {
+                Button(
+                    onClick = onOpenCameraLens,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Rounded.CameraAlt, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = tr(lang, "توجيه عدسة الكاميرا للترجمة المباشرة", "Point Camera Lens for Live Translation"),
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
 

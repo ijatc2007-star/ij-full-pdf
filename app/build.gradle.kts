@@ -12,8 +12,8 @@ android {
         applicationId = "com.lightpdf.offline"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -92,6 +92,13 @@ dependencies {
 
     // Downloadable Offline Arabic <-> English Neural Translation & Dictionary Model (ML Kit On-Device Translate)
     implementation("com.google.mlkit:translate:17.0.3")
+
+    // Live Camera Lens Translation (AndroidX CameraX)
+    val cameraXVersion = "1.4.0"
+    implementation("androidx.camera:camera-core:$cameraXVersion")
+    implementation("androidx.camera:camera-camera2:$cameraXVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraXVersion")
+    implementation("androidx.camera:camera-view:$cameraXVersion")
 
     // Coroutines + Play Services Task await
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")

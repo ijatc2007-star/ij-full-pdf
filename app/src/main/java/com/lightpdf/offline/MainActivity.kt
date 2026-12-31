@@ -31,6 +31,7 @@ import com.lightpdf.offline.ui.i18n.AppLang
 import com.lightpdf.offline.ui.i18n.LanguagePrefs
 import com.lightpdf.offline.ui.i18n.LocalAppLang
 import com.lightpdf.offline.ui.i18n.tr
+import com.lightpdf.offline.ui.screens.CameraLensTranslatorScreen
 import com.lightpdf.offline.ui.screens.FilesScreen
 import com.lightpdf.offline.ui.screens.HomeScreen
 import com.lightpdf.offline.ui.screens.OfflineDictionaryScreen
@@ -63,6 +64,7 @@ class MainActivity : ComponentActivity() {
                 LightPdfOfflineTheme {
                     var navTab by remember { mutableIntStateOf(if (incomingPdf != null) 2 else 0) }
                     var activeTool by remember { mutableStateOf<ToolSpec?>(null) }
+                    var showCameraLens by remember { mutableStateOf(false) }
                     var previewPdfFile by remember { mutableStateOf(incomingPdf) }
 
                     fun toggleLanguage() {
@@ -72,17 +74,24 @@ class MainActivity : ComponentActivity() {
                     }
 
                     when {
-                        previewPdfFile != null && activeTool != null -> {
+                        previewPdfFile != null && (activeTool != null || showCameraLens) -> {
                             PdfReaderScreen(
                                 initialFile = previewPdfFile,
                                 onBack = { previewPdfFile = null }
+                            )
+                        }
+                        showCameraLens -> {
+                            CameraLensTranslatorScreen(
+                                onBack = { showCameraLens = false },
+                                onPreviewPdf = { file -> previewPdfFile = file }
                             )
                         }
                         activeTool != null -> {
                             ToolWorkspaceScreen(
                                 tool = activeTool!!,
                                 onBack = { activeTool = null },
-                                onPreviewPdf = { file -> previewPdfFile = file }
+                                onPreviewPdf = { file -> previewPdfFile = file },
+                                onOpenCameraLens = { showCameraLens = true }
                             )
                         }
                         else -> {
@@ -120,9 +129,12 @@ class MainActivity : ComponentActivity() {
                                     when (navTab) {
                                         0 -> HomeScreen(
                                             onSelectTool = { activeTool = it },
-                                            onToggleLanguage = { toggleLanguage() }
+                                            onToggleLanguage = { toggleLanguage() },
+                                            onOpenCameraLens = { showCameraLens = true }
                                         )
-                                        1 -> OfflineDictionaryScreen()
+                                        1 -> OfflineDictionaryScreen(
+                                            onOpenCameraLens = { showCameraLens = true }
+                                        )
                                         2 -> PdfReaderScreen(initialFile = previewPdfFile)
                                         3 -> FilesScreen(onPreviewPdf = { file ->
                                             previewPdfFile = file

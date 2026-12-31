@@ -66,7 +66,9 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OfflineDictionaryScreen() {
+fun OfflineDictionaryScreen(
+    onOpenCameraLens: () -> Unit = {}
+) {
     val context = LocalContext.current
     val lang = LocalAppLang.current
     val clipboard = LocalClipboardManager.current
@@ -131,6 +133,21 @@ fun OfflineDictionaryScreen() {
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Button(
+                onClick = onOpenCameraLens,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(Icons.Rounded.Translate, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = tr(lang, "📷 فتح عدسة الكاميرا للترجمة الفورية أوفلاين", "📷 Open Live Camera Lens Translator"),
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
             // 1. Downloadable Offline Arabic Pack Card
             Card(
                 shape = RoundedCornerShape(16.dp),

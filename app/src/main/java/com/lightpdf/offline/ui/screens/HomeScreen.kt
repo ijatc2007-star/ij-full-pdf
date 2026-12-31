@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
@@ -78,7 +79,8 @@ private enum class HomeTab(val labelAr: String, val labelEn: String, val categor
 @Composable
 fun HomeScreen(
     onSelectTool: (ToolSpec) -> Unit,
-    onToggleLanguage: () -> Unit
+    onToggleLanguage: () -> Unit,
+    onOpenCameraLens: () -> Unit
 ) {
     val context = LocalContext.current
     val lang = LocalAppLang.current
@@ -105,7 +107,7 @@ fun HomeScreen(
     if (showAboutDialog) {
         AlertDialog(
             onDismissRequest = { showAboutDialog = false },
-            title = { Text("IJ FULL PDF v1.1.0", fontWeight = FontWeight.ExtraBold) },
+            title = { Text("IJ FULL PDF v1.3.0", fontWeight = FontWeight.ExtraBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -275,6 +277,51 @@ fun HomeScreen(
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .clickable { onOpenCameraLens() }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = androidx.compose.material.icons.Icons.Rounded.CameraAlt,
+                                contentDescription = "Camera Lens Translate",
+                                tint = Color.White
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = tr(lang, "الترجمة عبر توجيه عدسة الكاميرا", "Live Camera Lens Translator"),
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp
+                                )
+                                Text(
+                                    text = tr(lang, "وجّه الكاميرا نحو أي نص إنجليزي أو عربي للترجمة المباشرة أوفلاين", "Point camera at any printed text to translate live offline"),
+                                    color = Color(0xFFDBEAFE),
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                        Text(
+                            text = tr(lang, "فتح", "OPEN"),
+                            color = BrandBlueDark,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 11.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White)
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
                 }
             }
         }
